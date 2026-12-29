@@ -1,0 +1,543 @@
+#include "notifications/notification_defines.h"
+#include "homebrew.h"
+#include "utils/logger.h"
+#include <coreinit/thread.h>
+#include <coreinit/title.h>
+#include <coreinit/time.h>
+#include <cstdint>
+#include <wups.h>
+#include <wups/config/WUPSConfigCategory.h>
+#include <notifications/notifications.h>
+#include <wups/config_api.h>
+#include <curl/curl.h>
+
+#include <cstdio>
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <thread>
+
+
+/**
+    Mandatory plugin information.
+    If not set correctly, the loader will refuse to use the plugin.
+**/
+WUPS_PLUGIN_NAME("ProtaRPC");
+WUPS_PLUGIN_DESCRIPTION("Shows your Wii U games and homebrew on Discord");
+WUPS_PLUGIN_VERSION("v1.0.0");
+WUPS_PLUGIN_AUTHOR("Protarium Network");
+WUPS_PLUGIN_LICENSE("MIT");
+
+#define TOKEN_STORAGE_KEY                 "deviceToken"
+
+/**
+    All of this defines can be used in ANY file.
+    It's possible to split it up into multiple files.
+
+**/
+WUPS_USE_WUT_DEVOPTAB();                // Use the wut devoptabs
+WUPS_USE_STORAGE("protarpc"); // Unique id for the storage api
+
+// Set with `make SERVER_URL=https://...`
+constexpr const char *SERVER_URL = PROTARPC_SERVER_URL;
+constexpr int PRESENCE_INTERVAL_SECONDS = 30;
+
+bool curlIsReady = false;
+
+enum class LinkState : uint32_t {
+    Unlinked = 0,
+    Linking,
+    Linked
+};
+
+std::string sDeviceToken;
+std::string sLinkCode;
+std::mutex sLinkMutex;
+std::atomic<LinkState> sLinkState{LinkState::Unlinked};
+
+std::atomic<bool> sPresenceLoopRunning{false};
+std::atomic<uint32_t> sPresenceLoopGeneration{0};
+std::atomic<bool> requestInFlight{false};
+std::atomic<bool> linkInProgress{false};
+
+std::string getDeviceToken() {
+    std::lock_guard<std::mutex> lock(sLinkMutex);
+    return sDeviceToken;
+}
+
+void setDeviceToken(const std::string &token) {
+    {
+        std::lock_guard<std::mutex> lock(sLinkMutex);
+        sDeviceToken = token;
+    }
+    WUPSStorageAPI::Store(TOKEN_STORAGE_KEY, token);
+    WUPSStorageAPI::SaveStorage();
+}
+
+std::string accountStatusText() {
+    switch (sLinkState.load()) {
+        case LinkState::Linked:
+            return "Linked";
+        case LinkState::Linking:
+            return "Linking...";
+        default:
+            return "Not linked";
+    }
+}
+
+std::string linkCodeText() {
+    std::lock_guard<std::mutex> lock(sLinkMutex);
+    return sLinkCode.empty() ? "-" : sLinkCode;
+}
+
+void handleUnauthorized() {
+    const LinkState previous = sLinkState.exchange(LinkState::Unlinked);
+    if (previous == LinkState::Linked) {
+        setDeviceToken("");
+        NotificationModule_AddErrorNotification("This console was unlinked from your account");
+    }
+}
+
+void unlinkAccount() {
+    if (sLinkState.load() != LinkState::Linked) {
+        return;
+    }
+    sLinkState = LinkState::Unlinked;
+    setDeviceToken("");
+    {
+        std::lock_guard<std::mutex> lock(sLinkMutex);
+        sLinkCode.clear();
+    }
+    NotificationModule_AddInfoNotification("Unlinked from account");
+}
+
+// http stuff
+size_t writeToString(char *data, size_t size, size_t count, void *userdata) {
+    static_cast<std::string *>(userdata)->append(data, size * count);
+    return size * count;
+}
+
+std::string trim(const std::string &text) {
+    size_t start = text.find_first_not_of(" \r\n\t");
+    size_t end = text.find_last_not_of(" \r\n\t");
+    return start == std::string::npos ? "" : text.substr(start, end - start + 1);
+}
+
+// func to send a post request
+long httpPost(const std::string &url, const std::string &body, std::string &response,
+              const std::string &token = "", long timeoutSeconds = 10L,
+              const char *contentType = "text/plain") {
+    CURL *curl = curl_easy_init();
+    if (!curl) {
+        return -1;
+    }
+
+    struct curl_slist *headers = nullptr;
+    const std::string type = std::string("Content-Type: ") + contentType;
+    headers = curl_slist_append(headers, type.c_str());
+    const std::string origin = std::string("Origin: ") + SERVER_URL;
+    headers = curl_slist_append(headers, origin.c_str());
+    if (!token.empty()) {
+        std::string auth = "Authorization: Bearer " + token;
+        headers = curl_slist_append(headers, auth.c_str());
+    }
+
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    // The size has to be given: an icon contains zero bytes.
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.data());
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeToString);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeoutSeconds);
+
+    long status = -1;
+    if (curl_easy_perform(curl) == CURLE_OK) {
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    }
+
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    return status;
+}
+
+// What is known about the running app. Only the presence request uses this, and there is one at a time.
+struct RunningApp {
+    bool checked      = false;
+    bool isHomebrew   = false;
+    int iconAttempts  = 0;
+    char iconHash[65] = {};
+    HomebrewInfo info;
+};
+RunningApp sApp;
+
+constexpr int MAX_ICON_ATTEMPTS = 3;
+
+void uploadIcon(const std::string &token) {
+    if (sApp.info.bundle[0] == '\0' || sApp.iconHash[0] != '\0' || sApp.iconAttempts >= MAX_ICON_ATTEMPTS) {
+        return;
+    }
+    sApp.iconAttempts++;
+
+    std::string icon, response;
+    if (!readBundleIcon(sApp.info.bundle, icon)) {
+        return;
+    }
+    const long status      = httpPost(std::string(SERVER_URL) + "/api/homebrew/icon", icon, response, token, 10L, "application/octet-stream");
+    const std::string hash = trim(response);
+    if (status == 200 && hash.size() == sizeof(sApp.iconHash) - 1) {
+        snprintf(sApp.iconHash, sizeof(sApp.iconHash), "%s", hash.c_str());
+    } else {
+        DEBUG_FUNCTION_LINE_ERR("Uploading the icon failed, status %ld", status);
+    }
+}
+
+long sendHomebrew(const std::string &token) {
+    uploadIcon(token);
+
+    std::string response;
+    const std::string body = std::string(sApp.info.name) + "\n" + sApp.info.author + "\n" + sApp.iconHash;
+    const long status      = httpPost(std::string(SERVER_URL) + "/api/homebrew/presence", body, response, token);
+    if (status == 200 && trim(response) == "icon") {
+        // The server lost the icon, upload it again next time.
+        sApp.iconHash[0] = '\0';
+    }
+    return status;
+}
+
+long sendTitle(const std::string &token, uint64_t titleId) {
+    char titleIdHex[17];
+    snprintf(titleIdHex, sizeof(titleIdHex), "%016llx", static_cast<unsigned long long>(titleId));
+
+    std::string response;
+    const long status = httpPost(std::string(SERVER_URL) + "/api/updatePresence", titleIdHex, response, token);
+    if (status == 200 && trim(response) == "unknown" && getInstalledTitle(titleId, sApp.info)) {
+        sApp.isHomebrew = true;
+        return sendHomebrew(token);
+    }
+    return status;
+}
+
+// send presence updates
+void sendPresence(std::string token) {
+    if (!sApp.checked) {
+        sApp.isHomebrew = getHomebrewFromSD(sApp.info);
+        sApp.checked    = true;
+    }
+
+    const long status = sApp.isHomebrew ? sendHomebrew(token) : sendTitle(token, OSGetTitleID());
+    DEBUG_FUNCTION_LINE_INFO("Presence update finished, status %ld", status);
+    if (status == 401) {
+        handleUnauthorized();
+    }
+    requestInFlight = false;
+}
+
+void sendPresenceNow() {
+    if (!curlIsReady) {
+        return;
+    }
+
+    std::string token = getDeviceToken();
+    if (token.empty() || requestInFlight.exchange(true)) {
+        return;
+    }
+
+    std::thread(sendPresence, token).detach();
+}
+
+void presenceLoop(uint32_t generation) {
+    int elapsed = PRESENCE_INTERVAL_SECONDS;
+
+    while (sPresenceLoopRunning.load() && sPresenceLoopGeneration.load() == generation) {
+        OSSleepTicks(OSSecondsToTicks(1));
+
+        if (sPresenceLoopGeneration.load() != generation) {
+            break;
+        }
+
+        if (++elapsed >= PRESENCE_INTERVAL_SECONDS) {
+            elapsed = 0;
+            sendPresenceNow();
+        }
+    }
+}
+
+void startPresenceLoop() {
+    const uint32_t generation = sPresenceLoopGeneration.load() + 1;
+    sPresenceLoopGeneration = generation;
+    sPresenceLoopRunning = true;
+
+    DEBUG_FUNCTION_LINE_INFO("Presence loop started (generation %u)", generation);
+    std::thread(presenceLoop, generation).detach();
+}
+
+// end presence
+void endPresence(std::string token) {
+    if (token.empty()) {
+        return;
+    }
+
+    std::string response;
+    long status = httpPost(std::string(SERVER_URL) + "/api/clearPresence", "", response, token, 2L);
+    DEBUG_FUNCTION_LINE_INFO("Presence clear done, status %ld", status);
+    if (status == 401) {
+        handleUnauthorized();
+    }
+}
+
+// the account linking process
+// itll get a linking code then poll /link/status for 10mins until its linked
+void runLinking() {
+    std::string response;
+    long status = httpPost(std::string(SERVER_URL) + "/api/link/start?type=symbols", "", response);
+
+    size_t newline = response.find('\n');
+    if (status != 200 || newline == std::string::npos) {
+        NotificationModule_AddErrorNotification("Linking failed: could not reach server");
+        sLinkState = LinkState::Unlinked;
+        linkInProgress = false;
+        return;
+    }
+
+    std::string code = trim(response.substr(0, newline));
+    std::string secret = trim(response.substr(newline + 1));
+
+    {
+        std::lock_guard<std::mutex> lock(sLinkMutex);
+        sLinkCode = code;
+    }
+
+    for (int attempt = 0; attempt < 200; attempt++) {
+        OSSleepTicks(OSSecondsToTicks(3));
+
+        std::string pollResponse;
+        status = httpPost(std::string(SERVER_URL) + "/api/link/status", secret, pollResponse);
+
+        if (status == 200) {
+            setDeviceToken(trim(pollResponse));
+            {
+                std::lock_guard<std::mutex> lock(sLinkMutex);
+                sLinkCode.clear();
+            }
+            sLinkState = LinkState::Linked;
+            NotificationModule_AddInfoNotification("Linked successfully!");
+            linkInProgress = false;
+            return;
+        }
+        if (status == 404 || status == 410) {
+            break;
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(sLinkMutex);
+        sLinkCode.clear();
+    }
+    sLinkState = LinkState::Unlinked;
+    linkInProgress = false;
+    NotificationModule_AddErrorNotification("Link code expired, try again");
+}
+
+void startLinking() {
+    if (!curlIsReady || sLinkState.load() != LinkState::Unlinked || linkInProgress.exchange(true)) {
+        return;
+    }
+    sLinkState = LinkState::Linking;
+    std::thread(runLinking).detach();
+}
+
+int32_t accountValueDisplay(void *, char *out, int32_t outSize) {
+    snprintf(out, static_cast<size_t>(outSize), "%s", accountStatusText().c_str());
+    return 0;
+}
+
+int32_t accountValueSelectedDisplay(void *, char *out, int32_t outSize) {
+    const char *text;
+    switch (sLinkState.load()) {
+        case LinkState::Linked:
+            text = "Linked";
+            break;
+        case LinkState::Linking:
+            text = "Linking...";
+            break;
+        default:
+            text = "Press A to link";
+            break;
+    }
+    snprintf(out, static_cast<size_t>(outSize), "%s", text);
+    return 0;
+}
+
+void accountItemInput(void *, WUPSConfigSimplePadData input) {
+    if (static_cast<uint32_t>(input.buttons_d) & static_cast<uint32_t>(WUPS_CONFIG_BUTTON_A)) {
+        startLinking();
+    }
+}
+
+int32_t linkCodeValueDisplay(void *, char *out, int32_t outSize) {
+    snprintf(out, static_cast<size_t>(outSize), "%s", linkCodeText().c_str());
+    return 0;
+}
+
+int32_t unlinkValueDisplay(void *, char *out, int32_t outSize) {
+    const char *text;
+    switch (sLinkState.load()) {
+        case LinkState::Linked:
+            text = "Press A to unlink";
+            break;
+        case LinkState::Linking:
+            text = "Linking...";
+            break;
+        default:
+            text = "Not linked";
+            break;
+    }
+    snprintf(out, static_cast<size_t>(outSize), "%s", text);
+    return 0;
+}
+
+void unlinkItemInput(void *, WUPSConfigSimplePadData input) {
+    if (static_cast<uint32_t>(input.buttons_d) & static_cast<uint32_t>(WUPS_CONFIG_BUTTON_A)) {
+        unlinkAccount();
+    }
+}
+
+void addCustomItem(WUPSConfigCategoryHandle catHandle, const char *displayName,
+                   int32_t (*valueDisplay)(void *, char *, int32_t),
+                   int32_t (*selectedDisplay)(void *, char *, int32_t),
+                   void (*input)(void *, WUPSConfigSimplePadData)) {
+    WUPSConfigAPIItemCallbacksV2 callbacks        = {};
+    callbacks.getCurrentValueDisplay              = valueDisplay;
+    callbacks.getCurrentValueSelectedDisplay      = selectedDisplay != nullptr ? selectedDisplay : valueDisplay;
+    callbacks.onInput                             = input;
+
+    WUPSConfigAPIItemOptionsV2 options = {};
+    options.displayName = displayName;
+    options.context     = nullptr;
+    options.callbacks   = callbacks;
+
+    WUPSConfigItemHandle handle;
+    WUPSConfigAPIStatus err = WUPSConfigAPI_Item_Create(options, &handle);
+    if (err != WUPSCONFIG_API_RESULT_SUCCESS) {
+        DEBUG_FUNCTION_LINE_ERR("Failed to create config item '%s': %s", displayName, WUPSConfigAPI_GetStatusStr(err));
+        return;
+    }
+
+    if ((err = WUPSConfigAPI_Category_AddItem(catHandle, handle)) != WUPSCONFIG_API_RESULT_SUCCESS) {
+        DEBUG_FUNCTION_LINE_ERR("Failed to add config item '%s': %s", displayName, WUPSConfigAPI_GetStatusStr(err));
+        WUPSConfigAPI_Item_Destroy(handle);
+    }
+}
+
+WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle rootHandle) {
+    // To use the C++ API, we create new WUPSConfigCategory from the root handle!
+    WUPSConfigCategory root = WUPSConfigCategory(rootHandle);
+
+    // The functions of the Config API come in two variants: One that throws an exception, and another one which doesn't
+    // To use the Config API without exception see the example below this try/catch block.
+    try {
+        auto accountCat = WUPSConfigCategory::Create("Account");
+        addCustomItem(accountCat.getHandle(), "Link this console", accountValueDisplay, accountValueSelectedDisplay, accountItemInput);
+        addCustomItem(accountCat.getHandle(), "Link code", linkCodeValueDisplay, nullptr, nullptr);
+        addCustomItem(accountCat.getHandle(), "Unlink this console", unlinkValueDisplay, nullptr, unlinkItemInput);
+        root.add(std::move(accountCat));
+    } catch (std::exception &e) {
+        DEBUG_FUNCTION_LINE_ERR("Creating config menu failed: %s", e.what());
+        return WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
+    }
+
+    return WUPSCONFIG_API_CALLBACK_RESULT_SUCCESS;
+}
+
+void ConfigMenuClosedCallback() {
+    WUPSStorageAPI::SaveStorage();
+}
+
+/**
+    Gets called ONCE when the plugin was loaded.
+**/
+INITIALIZE_PLUGIN() {
+    // Logging only works when compiled with `make DEBUG=1`. See the README for more information.
+    initLogging();
+    DEBUG_FUNCTION_LINE("INITIALIZE_PLUGIN");
+
+    NotificationModule_InitLibrary();
+    initHomebrew();
+    curlIsReady = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+
+    WUPSConfigAPIOptionsV1 configOptions = {.name = "ProtaRPC"};
+    if (WUPSConfigAPI_Init(configOptions, ConfigMenuOpenedCallback, ConfigMenuClosedCallback) != WUPSCONFIG_API_RESULT_SUCCESS) {
+        DEBUG_FUNCTION_LINE_ERR("Failed to init config api");
+    }
+
+    WUPSStorageError storageRes;
+    if ((storageRes = WUPSStorageAPI::GetOrStoreDefault(TOKEN_STORAGE_KEY, sDeviceToken, std::string(""))) != WUPS_STORAGE_ERROR_SUCCESS) {
+        DEBUG_FUNCTION_LINE_ERR("GetOrStoreDefault failed: %s (%d)", WUPSStorageAPI_GetStatusStr(storageRes), storageRes);
+    }
+    if ((storageRes = WUPSStorageAPI::SaveStorage()) != WUPS_STORAGE_ERROR_SUCCESS) {
+        DEBUG_FUNCTION_LINE_ERR("SaveStorage failed: %s (%d)", WUPSStorageAPI_GetStatusStr(storageRes), storageRes);
+    }
+
+    // A stored token means this console is already linked.
+    sLinkState = sDeviceToken.empty() ? LinkState::Unlinked : LinkState::Linked;
+
+    startPresenceLoop();
+
+    deinitLogging();
+}
+
+/**
+    Gets called when the plugin will be unloaded.
+**/
+DEINITIALIZE_PLUGIN() {
+    DEBUG_FUNCTION_LINE("DEINITIALIZE_PLUGIN");
+
+    sPresenceLoopRunning = false;
+    sPresenceLoopGeneration++;
+    deinitHomebrew();
+}
+
+/**
+    Gets called when an application starts.
+**/
+ON_APPLICATION_START() {
+    initLogging();
+
+    // Requests of the previous app ended together with it.
+    sApp            = {};
+    requestInFlight = false;
+
+    startPresenceLoop();
+    sendPresenceNow();
+
+    DEBUG_FUNCTION_LINE("ON_APPLICATION_START");
+}
+
+/**
+ * Gets called when an application actually ends
+ */
+ON_APPLICATION_ENDS() {
+    endPresence(getDeviceToken());
+
+    deinitLogging();
+}
+
+ON_RELEASE_FOREGROUND() {
+    DEBUG_FUNCTION_LINE_INFO("ON_RELEASE_FOREGROUND: clearing presence");
+    endPresence(getDeviceToken());
+}
+
+ON_ACQUIRED_FOREGROUND() {
+    DEBUG_FUNCTION_LINE_INFO("ON_ACQUIRED_FOREGROUND: restoring presence");
+    sendPresenceNow();
+}
+
+/**
+    Gets called when an application request to exit.
+**/
+ON_APPLICATION_REQUESTS_EXIT() {
+    DEBUG_FUNCTION_LINE_INFO("ON_APPLICATION_REQUESTS_EXIT");
+
+    endPresence(getDeviceToken());
+}

@@ -1,0 +1,101 @@
+import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { randomUUID } from 'node:crypto';
+import { encryptedJson } from './customTypes';
+import type { DiscordActivity, DiscordTokenInfo } from '#lib/types/discord.ts';
+
+export const discordAccount = sqliteTable('discord_account', {
+	id: text('id')
+		.primaryKey()
+		.$defaultFn(() => randomUUID()),
+	discordUserId: text('discord_user_id').notNull().unique(),
+	discordUsername: text('discord_username').notNull(),
+	discordAvatar: text('discord_avatar'),
+	discordAuth: encryptedJson<DiscordTokenInfo>('discord_account')('discord_auth').notNull(),
+	createdAt: integer('created_at', { mode: 'timestamp' })
+		.notNull()
+		.$defaultFn(() => new Date())
+});
+
+export const linkRequest = sqliteTable('link_request', {
+	id: text('id')
+		.primaryKey()
+		.$defaultFn(() => randomUUID()),
+	code: text('code').notNull().unique(),
+	secretHash: text('secret_hash').notNull().unique(),
+	discordAccountId: text('discord_account_id').references(() => discordAccount.id, {
+		onDelete: 'cascade'
+	}),
+	expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull()
+});
+
+export const wiiU = sqliteTable('wii_u', {
+	id: text('id')
+		.primaryKey()
+		.$defaultFn(() => randomUUID()),
+	discordAccountId: text('discord_account_id')
+		.notNull()
+		.references(() => discordAccount.id, { onDelete: 'cascade' }),
+	tokenHash: text('token_hash').notNull().unique(),
+	createdAt: integer('created_at', { mode: 'timestamp' })
+		.notNull()
+		.$defaultFn(() => new Date()),
+	lastSeenAt: integer('last_seen_at', { mode: 'timestamp' }),
+	revokedAt: integer('revoked_at', { mode: 'timestamp' })
+});
+
+export const authSession = sqliteTable(
+	'auth_session',
+	{
+		id: text('id').primaryKey(),
+		discordAccountId: text('discord_account_id')
+			.notNull()
+			.references(() => discordAccount.id, { onDelete: 'cascade' }),
+		createdAt: integer('created_at', { mode: 'timestamp' })
+			.notNull()
+			.$defaultFn(() => new Date()),
+		expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull()
+	},
+	(table) => [index('session_discord_account_idx').on(table.discordAccountId)]
+);
+
+export const presenceSession = sqliteTable('presence_session', {
+	id: text('id')
+		.primaryKey()
+		.$defaultFn(() => randomUUID()),
+	discordAccountId: text('discord_account_id')
+		.notNull()
+		.unique()
+		.references(() => discordAccount.id),
+	titleId: text('title_id'),
+	activity: text('activity', { mode: 'json' }).$type<DiscordActivity>(),
+	discordToken: text('discord_token'),
+	publishedAt: integer('published_at', { mode: 'timestamp' }),
+	startedAt: integer('started_at', { mode: 'timestamp' })
+		.notNull()
+		.$defaultFn(() => new Date()),
+	lastSyncedAt: integer('last_synced_at', { mode: 'timestamp' })
+});
+
+export const wiiUTitle = sqliteTable('wii_u_title', {
+	titleId: text('title_id').primaryKey(),
+	status: text('status', { enum: ['ok', 'not_found'] }).notNull(),
+	iconKey: text('icon_key'),
+	regionFlags: integer('region_flags'),
+	fetchedAt: integer('fetched_at', { mode: 'timestamp' })
+		.notNull()
+		.$defaultFn(() => new Date())
+});
+
+export const wiiuTitleTexts = sqliteTable(
+	'wii_u_title_texts',
+	{
+		titleId: text('title_id')
+			.notNull()
+			.references(() => wiiUTitle.titleId, { onDelete: 'cascade' }),
+		language: integer('language').notNull(),
+		shortName: text('short_name').notNull(),
+		longName: text('long_name').notNull(),
+		publisher: text('publisher').notNull()
+	},
+	(table) => [primaryKey({ columns: [table.titleId, table.language] })]
+);

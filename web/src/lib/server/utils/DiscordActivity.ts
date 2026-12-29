@@ -1,0 +1,47 @@
+import { ActivityPlatform, type DiscordActivity } from '#lib/types/discord.ts';
+import type { Homebrew } from './homebrew';
+import type { WiiUTitleText } from './idbe';
+
+const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID;
+const SITE_URL = process.env.SITE_URL?.replace(/\/+$/, '');
+
+if (!DISCORD_CLIENT_ID) throw new Error('DISCORD_CLIENT_ID is not set');
+if (!SITE_URL) throw new Error('SITE_URL is not set');
+
+function buildActivity(name: string, image: string, publisher?: string | null): DiscordActivity {
+	return {
+		name,
+		application_id: DISCORD_CLIENT_ID!,
+		platform: ActivityPlatform.EMBEDDED,
+		type: 0,
+		details: 'Playing on Wii U',
+		details_url: SITE_URL,
+		// Discord refuses texts of a single character here.
+		...(publisher && publisher.length >= 2 ? { state: publisher } : {}),
+		assets: {
+			large_image: `${SITE_URL}${image}`,
+			large_text: `${Array.from(name).slice(0, 100).join('')} | ProtaRPC`,
+			large_url: SITE_URL
+		}
+	};
+}
+
+export function buildDiscordActivity(titleId: string, texts: WiiUTitleText[]): DiscordActivity {
+	const text = texts.find((text) => text.language === 1) ?? texts[0];
+	const name = (text?.longName || text?.shortName || titleId).replace(/\s+/g, ' ');
+
+	return buildActivity(name, `/api/wiiu/icons/${titleId}.png`, text?.publisher);
+}
+
+export function buildHomebrewActivity({ name, author, iconHash }: Homebrew): DiscordActivity {
+	const image = iconHash ? `/api/homebrew/icons/${iconHash}.png` : '/homebrew.png';
+
+	return buildActivity(name, image, author);
+}
+
+export function buildHomeActivity(): DiscordActivity {
+	const activity = buildActivity('Wii U Menu', '/home.png');
+	delete activity.details;
+	delete activity.details_url;
+	return activity;
+}

@@ -1,0 +1,29 @@
+# ProtaRPC plugin
+
+Aroma plugin that tells a ProtaRPC server which game or homebrew is running.
+
+## Building
+
+You need devkitPPC and [wut](https://github.com/devkitPro/wut), plus these libraries:
+
+- [WiiUPluginSystem](https://github.com/wiiu-env/WiiUPluginSystem)
+- [libcurlwrapper](https://github.com/wiiu-env/libcurlwrapper), with the headers of curl 8.7.1
+- [libnotifications](https://github.com/wiiu-env/libnotifications)
+- [librpxloader](https://github.com/wiiu-env/librpxloader)
+- [libwuhbutils](https://github.com/wiiu-env/libwuhbutils)
+
+```
+make SERVER_URL=https://rpc.example.com
+```
+
+`SERVER_URL` has to be exactly the `SITE_URL` of the server. Run `make clean` before building for another address.
+Add `DEBUG=1` for logging. The path of this folder must not contain spaces.
+
+## What it sends
+
+Every 30 seconds, while an app is open and the console is linked:
+
+- for a game: its title ID, to `/api/updatePresence`;
+- for homebrew: three lines with name, author and icon hash, to `/api/homebrew/presence`.
+
+The icon of a `.wuhb` is uploaded once each time the app starts, to `/api/homebrew/icon`.

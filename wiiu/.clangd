@@ -1,0 +1,16 @@
+CompileFlags:
+  Add:
+    - --target=powerpc-unknown-eabi
+    - -std=c++20
+    - -D__WIIU__
+    - -D__WUT__
+    - -D__WUPS__
+    - -I/opt/devkitpro/wups/include
+    - -I/opt/devkitpro/wut/include
+    - -I/opt/devkitpro/wums/include
+    - -I/opt/devkitpro/portlibs/wiiu/include
+    - -I/opt/devkitpro/portlibs/ppc/include
+    - -Isrc
+  Remove:
+    - -meabi
+    - -mhard-float

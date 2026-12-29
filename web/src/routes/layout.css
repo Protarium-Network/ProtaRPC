@@ -1,0 +1,79 @@
+@import 'tailwindcss';
+@plugin '@tailwindcss/forms';
+@plugin '@tailwindcss/typography';
+@plugin 'daisyui';
+
+@theme {
+	/* The exact red of the logo, so it blends into the bands around it. */
+	--color-brand: #de3e3e;
+}
+
+@plugin 'daisyui/theme' {
+	name: 'protarpc';
+	default: true;
+	prefersdark: false;
+	color-scheme: 'light';
+	--color-base-100: #ffffff;
+	--color-base-200: #f6f3f3;
+	--color-base-300: #e6dfdf;
+	--color-base-content: #241a1a;
+	--color-primary: #c42f2f;
+	--color-primary-content: #ffffff;
+	--color-secondary: #241a1a;
+	--color-secondary-content: #ffffff;
+	--color-accent: #c42f2f;
+	--color-accent-content: #ffffff;
+	--color-neutral: #241a1a;
+	--color-neutral-content: #ffffff;
+	--color-info: #241a1a;
+	--color-info-content: #ffffff;
+	--color-success: #1c7a43;
+	--color-success-content: #ffffff;
+	--color-warning: #8a5a00;
+	--color-warning-content: #ffffff;
+	--color-error: #a32020;
+	--color-error-content: #ffffff;
+	--radius-selector: 0.25rem;
+	--radius-field: 0.375rem;
+	--radius-box: 0.5rem;
+	--size-selector: 0.25rem;
+	--size-field: 0.275rem;
+	--border: 1px;
+	--depth: 0;
+	--noise: 0;
+}
+
+@plugin 'daisyui/theme' {
+	name: 'protarpc-dark';
+	default: false;
+	prefersdark: true;
+	color-scheme: 'dark';
+	--color-base-100: #1b1515;
+	--color-base-200: #272020;
+	--color-base-300: #3b3131;
+	--color-base-content: #f7f1f1;
+	--color-primary: #c42f2f;
+	--color-primary-content: #ffffff;
+	--color-secondary: #f7f1f1;
+	--color-secondary-content: #1b1515;
+	--color-accent: #ff8a8a;
+	--color-accent-content: #1b1515;
+	--color-neutral: #3b3131;
+	--color-neutral-content: #f7f1f1;
+	--color-info: #f7f1f1;
+	--color-info-content: #1b1515;
+	--color-success: #5fd08d;
+	--color-success-content: #10261a;
+	--color-warning: #f0bb58;
+	--color-warning-content: #2a1d00;
+	--color-error: #ff8a8a;
+	--color-error-content: #2a0f0f;
+	--radius-selector: 0.25rem;
+	--radius-field: 0.375rem;
+	--radius-box: 0.5rem;
+	--size-selector: 0.25rem;
+	--size-field: 0.275rem;
+	--border: 1px;
+	--depth: 0;
+	--noise: 0;
+}
