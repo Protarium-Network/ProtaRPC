@@ -11,6 +11,7 @@ You need devkitPPC and [wut](https://github.com/devkitPro/wut), plus these libra
 - [libnotifications](https://github.com/wiiu-env/libnotifications)
 - [librpxloader](https://github.com/wiiu-env/librpxloader)
 - [libwuhbutils](https://github.com/wiiu-env/libwuhbutils)
+- [libmocha](https://github.com/wiiu-env/libmocha)
 
 ```
 make SERVER_URL=https://rpc.protarium.online
@@ -26,4 +27,4 @@ Every 30 seconds, while an app is open and the console is linked:
 - for a game: its title ID, to `/api/updatePresence`;
 - for homebrew: three lines with name, author and icon hash, to `/api/homebrew/presence`.
 
-The icon of a `.wuhb` is uploaded once each time the app starts, to `/api/homebrew/icon`.
+The icon of a `.wuhb` or an installed title that Nintendo does not know is uploaded once each time the app starts, to `/api/homebrew/icon`.

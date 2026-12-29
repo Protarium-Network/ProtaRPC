@@ -55,7 +55,7 @@ CXXFLAGS += -DDEBUG -DVERBOSE_DEBUG -g
 CFLAGS += -DDEBUG -DVERBOSE_DEBUG -g
 endif
 
-LIBS	:= -lcurlwrapper -lnotifications -lrpxloader -lwuhbutils -lwups -lwut
+LIBS	:= -lcurlwrapper -lnotifications -lrpxloader -lwuhbutils -lmocha -lwups -lwut
 
 #-------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level
