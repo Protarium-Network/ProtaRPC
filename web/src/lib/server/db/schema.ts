@@ -81,6 +81,8 @@ export const wiiUTitle = sqliteTable('wii_u_title', {
 	status: text('status', { enum: ['ok', 'not_found'] }).notNull(),
 	iconKey: text('icon_key'),
 	regionFlags: integer('region_flags'),
+	// Set when the name or icon was entered in the admin panel.
+	isCustom: integer('is_custom', { mode: 'boolean' }).notNull().default(false),
 	fetchedAt: integer('fetched_at', { mode: 'timestamp' })
 		.notNull()
 		.$defaultFn(() => new Date())
@@ -99,3 +101,16 @@ export const wiiuTitleTexts = sqliteTable(
 	},
 	(table) => [primaryKey({ columns: [table.titleId, table.language] })]
 );
+
+/** Names and icons from the admin panel for homebrew that runs from the SD card. */
+export const homebrewTitle = sqliteTable('homebrew_title', {
+	// The name the plugin sends, cleaned and in lower case. See homebrewKey().
+	key: text('key').primaryKey(),
+	matchName: text('match_name').notNull(),
+	displayName: text('display_name').notNull(),
+	publisher: text('publisher'),
+	iconHash: text('icon_hash'),
+	updatedAt: integer('updated_at', { mode: 'timestamp' })
+		.notNull()
+		.$defaultFn(() => new Date())
+});

@@ -15,3 +15,4 @@ build
 *.sqlite-wal
 *.log
 .DS_Store
+build-admin

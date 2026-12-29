@@ -21,13 +21,16 @@ RUN APP_ORIGIN="$SITE_URL" \
     DISCORD_CLIENT_SECRET=build-only \
     npm run build
 
+FROM build AS build-admin
+RUN DATABASE_URL=file:/tmp/build.db npm run build:admin
+
 FROM build AS migrate
 ENV NODE_ENV=production
 RUN mkdir -p /data && chown node:node /data
 USER node
 CMD ["npm", "run", "db:migrate"]
 
-FROM node:24-bookworm-slim AS runtime
+FROM node:24-bookworm-slim AS runtime-base
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -37,9 +40,13 @@ ENV PORT=3000
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
-COPY --from=build /app/build ./build
-
 RUN mkdir -p /data && chown node:node /data
 USER node
 EXPOSE 3000
 CMD ["node", "build"]
+
+FROM runtime-base AS admin
+COPY --from=build-admin /app/build-admin ./build
+
+FROM runtime-base AS runtime
+COPY --from=build /app/build ./build

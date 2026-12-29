@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { db } from '../db';
+import { homebrewTitle } from '../db/schema';
 import { getIcon, putIcon } from '../storage';
 import { tgaToPng } from './idbe';
 
@@ -17,7 +20,7 @@ export interface Homebrew {
 	iconHash: string | null;
 }
 
-function cleanText(text: string | undefined): string {
+export function cleanText(text: string | undefined): string {
 	const clean = (text ?? '')
 		.replace(/[\p{Cc}\p{Cf}\p{Cs}\uFFFD]/gu, ' ')
 		.replace(/\s+/g, ' ')
@@ -36,6 +39,25 @@ export function parseHomebrew(body: string): Homebrew | null {
 	if (hash && !/^[0-9a-f]{64}$/.test(hash)) return null;
 
 	return { name, author: cleanText(authorLine) || null, iconHash: hash || null };
+}
+
+/** Names are compared without looking at capitals or extra spaces. */
+export const homebrewKey = (name: string) => cleanText(name).toLowerCase();
+
+/** Uses the name, publisher and icon from the admin panel, if there are any. */
+export async function applyCustomHomebrew(homebrew: Homebrew): Promise<Homebrew> {
+	const custom = await db
+		.select()
+		.from(homebrewTitle)
+		.where(eq(homebrewTitle.key, homebrewKey(homebrew.name)))
+		.get();
+	if (!custom) return homebrew;
+
+	return {
+		name: custom.displayName,
+		author: custom.publisher ?? homebrew.author,
+		iconHash: custom.iconHash ?? homebrew.iconHash
+	};
 }
 
 export const homebrewIconKey = (hash: string) => `homebrew/icons/${hash}.png`;

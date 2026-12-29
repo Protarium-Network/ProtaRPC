@@ -15,6 +15,7 @@ node_modules
 .wrangler
 *.svelte-kit
 /build
+build-admin/
 
 # OS
 .DS_Store

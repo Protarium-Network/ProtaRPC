@@ -6,10 +6,13 @@
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build",
+		"dev:admin": "vite dev --config vite.admin.config.ts",
+		"build:admin": "vite build --config vite.admin.config.ts",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"check:admin": "svelte-kit sync --config vite.admin.config.ts && svelte-check --tsconfig ./src/admin/tsconfig.json",
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
 		"db:push": "drizzle-kit push",
