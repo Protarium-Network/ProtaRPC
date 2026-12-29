@@ -22,7 +22,16 @@ RUN APP_ORIGIN="$SITE_URL" \
     npm run build
 
 FROM build AS build-admin
-RUN DATABASE_URL=file:/tmp/build.db npm run build:admin
+ARG SITE_URL
+# Same build-only values as the main build: build:admin loads server code that needs them (e.g. APP_KEY for encryption).
+RUN APP_ORIGIN="$SITE_URL" \
+    SITE_URL="$SITE_URL" \
+    APP_KEY="$(node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))")" \
+    JWT_KEY=build-only \
+    DATABASE_URL=file:/tmp/build.db \
+    DISCORD_CLIENT_ID=build-only \
+    DISCORD_CLIENT_SECRET=build-only \
+    npm run build:admin
 
 FROM build AS migrate
 ENV NODE_ENV=production
