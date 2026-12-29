@@ -1,8 +1,10 @@
 #include "homebrew.h"
 #include "utils/logger.h"
 
+#include <coreinit/filesystem_fsa.h>
 #include <coreinit/title.h>
 #include <malloc.h>
+#include <mocha/mocha.h>
 #include <nn/acp/client.h>
 #include <nn/acp/title.h>
 #include <rpxloader/rpxloader.h>
@@ -20,6 +22,7 @@ namespace {
 
     bool sRpxLoaderReady = false;
     bool sWuhbUtilsReady = false;
+    bool sMochaReady     = false;
 
     std::string clean(const std::string &text) {
         std::string result;
@@ -40,6 +43,12 @@ namespace {
     template<size_t N>
     void store(char (&target)[N], const std::string &text) {
         snprintf(target, N, "%s", text.c_str());
+    }
+
+    // 3Dii U makes Wii U versions of 3DS games. These are the authors it fills in.
+    void storeAuthor(HomebrewInfo &info, const std::string &author) {
+        const bool is3ds = author == "Nintendo (recompiled)" || author == "3Dii U";
+        store(info.author, is3ds ? "Nintendo 3DS" : author);
     }
 
     bool endsWith(const std::string &text, const char *ending) {
@@ -96,6 +105,44 @@ namespace {
         bool mMounted = false;
     };
 
+    // A game may not read the folders of installed titles itself, so this needs a client unlocked by Mocha.
+    bool readInstalledIcon(uint64_t titleId, std::string &icon) {
+        if (!sMochaReady) {
+            return false;
+        }
+        FSAInit();
+        const FSAClientHandle client = FSAAddClient(nullptr);
+        if (client <= 0) {
+            return false;
+        }
+
+        bool found   = false;
+        auto *buffer = static_cast<char *>(memalign(0x40, MAX_ICON_BYTES + 1));
+        if (buffer != nullptr && Mocha_UnlockFSClientEx(client) == MOCHA_RESULT_SUCCESS) {
+            for (const char *storage : {"storage_usb01", "storage_mlc01"}) {
+                char path[128];
+                snprintf(path, sizeof(path), "/vol/%s/usr/title/%08x/%08x/meta/iconTex.tga", storage,
+                         static_cast<unsigned>(titleId >> 32), static_cast<unsigned>(titleId & 0xFFFFFFFF));
+
+                FSAFileHandle file = 0;
+                if (FSAOpenFileEx(client, path, "r", static_cast<FSMode>(0), FS_OPEN_FLAG_NONE, 0, &file) != FS_ERROR_OK) {
+                    continue;
+                }
+                // One byte more than allowed, to notice a file that is too large.
+                const int32_t size = FSAReadFile(client, buffer, 1, MAX_ICON_BYTES + 1, file, 0);
+                FSACloseFile(client, file);
+                if (size > 0 && static_cast<uint32_t>(size) <= MAX_ICON_BYTES) {
+                    icon.assign(buffer, size);
+                    found = true;
+                    break;
+                }
+            }
+        }
+        free(buffer);
+        FSADelClient(client);
+        return found;
+    }
+
     void parseMeta(const std::string &ini, HomebrewInfo &info) {
         std::string longName, shortName, author, section;
 
@@ -133,19 +180,24 @@ namespace {
         if (!longName.empty() || !shortName.empty()) {
             store(info.name, longName.empty() ? shortName : longName);
         }
-        store(info.author, author);
+        storeAuthor(info, author);
     }
 } // namespace
 
 void initHomebrew() {
     sRpxLoaderReady = RPXLoader_InitLibrary() == RPX_LOADER_RESULT_SUCCESS;
     sWuhbUtilsReady = WUHBUtils_InitLibrary() == WUHB_UTILS_RESULT_SUCCESS;
-    if (!sRpxLoaderReady || !sWuhbUtilsReady) {
-        DEBUG_FUNCTION_LINE_ERR("Homebrew detection is limited: RPXLoader %d, WUHBUtils %d", sRpxLoaderReady, sWuhbUtilsReady);
+    sMochaReady     = Mocha_InitLibrary() == MOCHA_RESULT_SUCCESS;
+    if (!sRpxLoaderReady || !sWuhbUtilsReady || !sMochaReady) {
+        DEBUG_FUNCTION_LINE_ERR("Homebrew detection is limited: RPXLoader %d, WUHBUtils %d, Mocha %d", sRpxLoaderReady, sWuhbUtilsReady, sMochaReady);
     }
 }
 
 void deinitHomebrew() {
+    if (sMochaReady) {
+        Mocha_DeInitLibrary();
+        sMochaReady = false;
+    }
     if (sWuhbUtilsReady) {
         WUHBUtils_DeInitLibrary();
         sWuhbUtilsReady = false;
@@ -215,7 +267,8 @@ bool getInstalledTitle(uint64_t titleId, HomebrewInfo &info) {
         if (!name.empty()) {
             info = {};
             store(info.name, name);
-            store(info.author, clean(meta->publisher_en));
+            storeAuthor(info, clean(meta->publisher_en));
+            info.installedTitle = titleId;
             found = true;
         }
     }
@@ -224,6 +277,9 @@ bool getInstalledTitle(uint64_t titleId, HomebrewInfo &info) {
     return found;
 }
 
-bool readBundleIcon(const char *bundle, std::string &icon) {
-    return Bundle(bundle).read("iconTex.tga", MAX_ICON_BYTES, icon);
+bool readIcon(const HomebrewInfo &info, std::string &icon) {
+    if (info.installedTitle != 0) {
+        return readInstalledIcon(info.installedTitle, icon);
+    }
+    return info.bundle[0] != '\0' && Bundle(info.bundle).read("iconTex.tga", MAX_ICON_BYTES, icon);
 }

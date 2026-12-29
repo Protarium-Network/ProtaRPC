@@ -24,7 +24,7 @@
 **/
 WUPS_PLUGIN_NAME("ProtaRPC");
 WUPS_PLUGIN_DESCRIPTION("Shows your Wii U games and homebrew on Discord");
-WUPS_PLUGIN_VERSION("v1.0.0");
+WUPS_PLUGIN_VERSION("v1.1.0");
 WUPS_PLUGIN_AUTHOR("Protarium Network");
 WUPS_PLUGIN_LICENSE("MIT");
 
@@ -174,13 +174,13 @@ RunningApp sApp;
 constexpr int MAX_ICON_ATTEMPTS = 3;
 
 void uploadIcon(const std::string &token) {
-    if (sApp.info.bundle[0] == '\0' || sApp.iconHash[0] != '\0' || sApp.iconAttempts >= MAX_ICON_ATTEMPTS) {
+    if (sApp.iconHash[0] != '\0' || sApp.iconAttempts >= MAX_ICON_ATTEMPTS) {
         return;
     }
     sApp.iconAttempts++;
 
     std::string icon, response;
-    if (!readBundleIcon(sApp.info.bundle, icon)) {
+    if (!readIcon(sApp.info, icon)) {
         return;
     }
     const long status      = httpPost(std::string(SERVER_URL) + "/api/homebrew/icon", icon, response, token, 10L, "application/octet-stream");

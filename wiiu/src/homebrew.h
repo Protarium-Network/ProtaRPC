@@ -7,8 +7,10 @@ struct HomebrewInfo {
     // Fixed buffers: this lives in a global and has to survive switching between apps.
     char name[256]   = {};
     char author[256] = {};
-    // Path on the SD card of the running .wuhb, empty if there is no icon to read.
-    char bundle[0x280] = {};
+    // Where the icon is: the path on the SD card of the running .wuhb, or the ID of an installed title.
+    // Neither is set for a .rpx, which has no icon.
+    char bundle[0x280]      = {};
+    uint64_t installedTitle = 0;
 };
 
 void initHomebrew();
@@ -20,5 +22,5 @@ bool getHomebrewFromSD(HomebrewInfo &info);
 // Fills info with the name an installed title has on this console.
 bool getInstalledTitle(uint64_t titleId, HomebrewInfo &info);
 
-// Reads the raw iconTex.tga out of a .wuhb.
-bool readBundleIcon(const char *bundle, std::string &icon);
+// Reads the raw iconTex.tga of the app.
+bool readIcon(const HomebrewInfo &info, std::string &icon);
