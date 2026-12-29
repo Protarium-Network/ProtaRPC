@@ -9,6 +9,7 @@ Shows what you are playing on your Wii U on Discord, without a PC in between. Wo
 | `.rpx` from the SD card | The file name |
 | Installed homebrew | Name, author and icon stored on the console |
 | Wii U Menu and system apps | Wii U Menu |
+| Wii and GameCube games on the Wii U Menu | Name and icon, until you are back in the Wii U Menu (at most 3 hours) |
 
 - [`wiiu/`](wiiu/README.md): the Aroma plugin
 - [`web/`](web/README.md): the website and server

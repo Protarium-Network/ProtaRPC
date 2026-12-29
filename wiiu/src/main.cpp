@@ -24,7 +24,7 @@
 **/
 WUPS_PLUGIN_NAME("ProtaRPC");
 WUPS_PLUGIN_DESCRIPTION("Shows your Wii U games and homebrew on Discord");
-WUPS_PLUGIN_VERSION("v1.1.0");
+WUPS_PLUGIN_VERSION("v1.2.0");
 WUPS_PLUGIN_AUTHOR("Protarium Network");
 WUPS_PLUGIN_LICENSE("MIT");
 
@@ -126,7 +126,7 @@ std::string trim(const std::string &text) {
 // func to send a post request
 long httpPost(const std::string &url, const std::string &body, std::string &response,
               const std::string &token = "", long timeoutSeconds = 10L,
-              const char *contentType = "text/plain") {
+              const char *contentType = "text/plain", bool wiiMode = false) {
     CURL *curl = curl_easy_init();
     if (!curl) {
         return -1;
@@ -137,6 +137,10 @@ long httpPost(const std::string &url, const std::string &body, std::string &resp
     headers = curl_slist_append(headers, type.c_str());
     const std::string origin = std::string("Origin: ") + SERVER_URL;
     headers = curl_slist_append(headers, origin.c_str());
+    if (wiiMode) {
+        // The last sign of life until the console is back from Wii mode, so the server has to keep the status.
+        headers = curl_slist_append(headers, "X-ProtaRPC-Mode: wii");
+    }
     if (!token.empty()) {
         std::string auth = "Authorization: Bearer " + token;
         headers = curl_slist_append(headers, auth.c_str());
@@ -165,6 +169,7 @@ long httpPost(const std::string &url, const std::string &body, std::string &resp
 struct RunningApp {
     bool checked      = false;
     bool isHomebrew   = false;
+    bool isWii        = false;
     int iconAttempts  = 0;
     char iconHash[65] = {};
     HomebrewInfo info;
@@ -192,12 +197,10 @@ void uploadIcon(const std::string &token) {
     }
 }
 
-long sendHomebrew(const std::string &token) {
-    uploadIcon(token);
-
+long postHomebrew(const std::string &token) {
     std::string response;
     const std::string body = std::string(sApp.info.name) + "\n" + sApp.info.author + "\n" + sApp.iconHash;
-    const long status      = httpPost(std::string(SERVER_URL) + "/api/homebrew/presence", body, response, token);
+    const long status      = httpPost(std::string(SERVER_URL) + "/api/homebrew/presence", body, response, token, 10L, "text/plain", sApp.isWii);
     if (status == 200 && trim(response) == "icon") {
         // The server lost the icon, upload it again next time.
         sApp.iconHash[0] = '\0';
@@ -205,12 +208,21 @@ long sendHomebrew(const std::string &token) {
     return status;
 }
 
+long sendHomebrew(const std::string &token) {
+    if (sApp.isWii && sApp.iconHash[0] == '\0') {
+        // The console can restart in Wii mode any moment, so the name goes first.
+        postHomebrew(token);
+    }
+    uploadIcon(token);
+    return postHomebrew(token);
+}
+
 long sendTitle(const std::string &token, uint64_t titleId) {
     char titleIdHex[17];
     snprintf(titleIdHex, sizeof(titleIdHex), "%016llx", static_cast<unsigned long long>(titleId));
 
     std::string response;
-    const long status = httpPost(std::string(SERVER_URL) + "/api/updatePresence", titleIdHex, response, token);
+    const long status = httpPost(std::string(SERVER_URL) + "/api/updatePresence", titleIdHex, response, token, 10L, "text/plain", sApp.isWii);
     if (status == 200 && trim(response) == "unknown" && getInstalledTitle(titleId, sApp.info)) {
         sApp.isHomebrew = true;
         return sendHomebrew(token);
@@ -221,6 +233,7 @@ long sendTitle(const std::string &token, uint64_t titleId) {
 // send presence updates
 void sendPresence(std::string token) {
     if (!sApp.checked) {
+        sApp.isWii      = isWiiTitle(OSGetTitleID());
         sApp.isHomebrew = getHomebrewFromSD(sApp.info);
         sApp.checked    = true;
     }
@@ -274,7 +287,8 @@ void startPresenceLoop() {
 
 // end presence
 void endPresence(std::string token) {
-    if (token.empty()) {
+    // A Wii game does not end here, the console only restarts in Wii mode.
+    if (token.empty() || sApp.isWii) {
         return;
     }
 

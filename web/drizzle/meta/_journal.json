@@ -43,6 +43,13 @@
       "when": 1798582468893,
       "tag": "0005_console_titles",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798588144002,
+      "tag": "0006_wii_mode",
+      "breakpoints": true
     }
   ]
 }
