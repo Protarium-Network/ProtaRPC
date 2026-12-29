@@ -1,24 +1,15 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import { generateDiscordAuthURL } from '#lib/server/utils/DiscordAuth.ts';
-import { dev } from '$app/env';
 
-export const load: PageServerLoad = async ({ locals, cookies }) => {
+const PROBLEMS: Record<string, string> = {
+	expired: 'Signing in took too long or was started in another browser. Please try again.',
+	denied: 'Discord did not give permission, so you are not signed in.'
+};
+
+export const load: PageServerLoad = async ({ locals, url }) => {
 	if (locals.discordAccount) {
-		return redirect(303, '/');
+		redirect(303, '/');
 	}
 
-	const { state, authoriseURL } = generateDiscordAuthURL();
-
-	cookies.set('discord_auth_state', state, {
-		httpOnly: true,
-		secure: !dev,
-		sameSite: 'lax',
-		path: '/',
-		maxAge: 300
-	});
-
-	return {
-		authoriseURL
-	};
+	return { problem: PROBLEMS[url.searchParams.get('problem') ?? ''] ?? null };
 };

@@ -38,8 +38,14 @@
 				<p class="mt-3 max-w-md text-lg font-medium">
 					Shows what you are playing on your Wii U on Discord. Games and homebrew, no PC needed.
 				</p>
+				{#if data.problem}
+					<p role="alert" class="mt-5 max-w-md rounded-field bg-[#241a1a] px-4 py-3 font-medium">
+						{data.problem}
+					</p>
+				{/if}
 				<a
-					href={data.authoriseURL.href}
+					href="/api/discord/login"
+					data-sveltekit-reload
 					class="mt-7 inline-flex min-h-12 items-center gap-3 rounded-field bg-white px-6 font-semibold text-[#241a1a] hover:bg-[#f6f3f3] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
 				>
 					<svg
