@@ -105,43 +105,65 @@ namespace {
         bool mMounted = false;
     };
 
-    // A game may not read the folders of installed titles itself, so this needs a client unlocked by Mocha.
-    bool readInstalledIcon(uint64_t titleId, std::string &icon) {
-        if (!sMochaReady) {
-            return false;
-        }
-        FSAInit();
-        const FSAClientHandle client = FSAAddClient(nullptr);
-        if (client <= 0) {
-            return false;
-        }
-
-        bool found   = false;
-        auto *buffer = static_cast<char *>(memalign(0x40, MAX_ICON_BYTES + 1));
-        if (buffer != nullptr && Mocha_UnlockFSClientEx(client) == MOCHA_RESULT_SUCCESS) {
+    // A file of an installed title. Games may not read those folders themselves, so Mocha unlocks the client.
+    class TitleFile {
+    public:
+        TitleFile(uint64_t titleId, const char *file) {
+            if (!sMochaReady) {
+                return;
+            }
+            FSAInit();
+            mClient = FSAAddClient(nullptr);
+            if (mClient <= 0 || Mocha_UnlockFSClientEx(mClient) != MOCHA_RESULT_SUCCESS) {
+                return;
+            }
             for (const char *storage : {"storage_usb01", "storage_mlc01"}) {
                 char path[128];
-                snprintf(path, sizeof(path), "/vol/%s/usr/title/%08x/%08x/meta/iconTex.tga", storage,
-                         static_cast<unsigned>(titleId >> 32), static_cast<unsigned>(titleId & 0xFFFFFFFF));
-
-                FSAFileHandle file = 0;
-                if (FSAOpenFileEx(client, path, "r", static_cast<FSMode>(0), FS_OPEN_FLAG_NONE, 0, &file) != FS_ERROR_OK) {
-                    continue;
-                }
-                // One byte more than allowed, to notice a file that is too large.
-                const int32_t size = FSAReadFile(client, buffer, 1, MAX_ICON_BYTES + 1, file, 0);
-                FSACloseFile(client, file);
-                if (size > 0 && static_cast<uint32_t>(size) <= MAX_ICON_BYTES) {
-                    icon.assign(buffer, size);
-                    found = true;
-                    break;
+                snprintf(path, sizeof(path), "/vol/%s/usr/title/%08x/%08x/%s", storage,
+                         static_cast<unsigned>(titleId >> 32), static_cast<unsigned>(titleId & 0xFFFFFFFF), file);
+                if (FSAOpenFileEx(mClient, path, "r", static_cast<FSMode>(0), FS_OPEN_FLAG_NONE, 0, &mFile) == FS_ERROR_OK) {
+                    mOpen = true;
+                    return;
                 }
             }
         }
-        free(buffer);
-        FSADelClient(client);
-        return found;
-    }
+
+        ~TitleFile() {
+            if (mOpen) {
+                FSACloseFile(mClient, mFile);
+            }
+            if (mClient > 0) {
+                FSADelClient(mClient);
+            }
+        }
+
+        TitleFile(const TitleFile &)            = delete;
+        TitleFile &operator=(const TitleFile &) = delete;
+
+        bool exists() const {
+            return mOpen;
+        }
+
+        bool read(uint32_t maxSize, std::string &out) const {
+            // One byte more than allowed, to notice a file that is too large.
+            auto *buffer = mOpen ? static_cast<char *>(memalign(0x40, maxSize + 1)) : nullptr;
+            if (buffer == nullptr) {
+                return false;
+            }
+            const int32_t size = FSAReadFile(mClient, buffer, 1, maxSize + 1, mFile, 0);
+            const bool ok      = size > 0 && static_cast<uint32_t>(size) <= maxSize;
+            if (ok) {
+                out.assign(buffer, size);
+            }
+            free(buffer);
+            return ok;
+        }
+
+    private:
+        FSAClientHandle mClient = 0;
+        FSAFileHandle mFile     = 0;
+        bool mOpen              = false;
+    };
 
     void parseMeta(const std::string &ini, HomebrewInfo &info) {
         std::string longName, shortName, author, section;
@@ -279,7 +301,12 @@ bool getInstalledTitle(uint64_t titleId, HomebrewInfo &info) {
 
 bool readIcon(const HomebrewInfo &info, std::string &icon) {
     if (info.installedTitle != 0) {
-        return readInstalledIcon(info.installedTitle, icon);
+        return TitleFile(info.installedTitle, "meta/iconTex.tga").read(MAX_ICON_BYTES, icon);
     }
     return info.bundle[0] != '\0' && Bundle(info.bundle).read("iconTex.tga", MAX_ICON_BYTES, icon);
+}
+
+bool isWiiTitle(uint64_t titleId) {
+    // The Wii firmware these titles start. GameCube games are packed the same way.
+    return TitleFile(titleId, "code/fw.img").exists();
 }

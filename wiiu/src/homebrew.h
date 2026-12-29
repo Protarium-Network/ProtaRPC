@@ -24,3 +24,6 @@ bool getInstalledTitle(uint64_t titleId, HomebrewInfo &info);
 
 // Reads the raw iconTex.tga of the app.
 bool readIcon(const HomebrewInfo &info, std::string &icon);
+
+// True for Wii and GameCube games: they restart the console in Wii mode, where no plugin runs.
+bool isWiiTitle(uint64_t titleId);

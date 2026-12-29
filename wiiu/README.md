@@ -27,4 +27,7 @@ Every 30 seconds, while an app is open and the console is linked:
 - for a game: its title ID, to `/api/updatePresence`;
 - for homebrew: three lines with name, author and icon hash, to `/api/homebrew/presence`.
 
+For Wii and GameCube games both requests also have the header `X-ProtaRPC-Mode: wii`. The console restarts in Wii mode, where no plugin
+runs, so the server keeps the status until it hears from the console again, for at most 3 hours.
+
 The icon of a `.wuhb` or an installed title that Nintendo does not know is uploaded once each time the app starts, to `/api/homebrew/icon`.

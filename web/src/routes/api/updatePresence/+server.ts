@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { publishActivity } from '#lib/server/presence.ts';
+import { isWiiMode, publishActivity } from '#lib/server/presence.ts';
 import {
 	buildDiscordActivity,
 	buildHomeActivity,
@@ -23,6 +23,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 	const accountId = locals.wiiU.account.id;
 	const titleId = normaliseTitleId(body);
+	const wiiMode = isWiiMode(request);
 
 	if (isSystemTitle(titleId)) {
 		forgetTitle(locals.wiiU.id);
@@ -37,7 +38,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		// Everybody gets the standard name and icon. A trusted console is still asked, so it can change them.
 		const standard = trusted ? null : await getStandardTitle(titleId);
 		if (standard) {
-			await publishActivity(accountId, titleId, buildHomebrewActivity(standard));
+			await publishActivity(accountId, titleId, buildHomebrewActivity(standard), wiiMode);
 			return new Response(null, { status: 204 });
 		}
 
@@ -49,6 +50,6 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	}
 
 	forgetTitle(locals.wiiU.id);
-	await publishActivity(accountId, titleId, buildDiscordActivity(title));
+	await publishActivity(accountId, titleId, buildDiscordActivity(title), wiiMode);
 	return new Response(null, { status: 204 });
 };
