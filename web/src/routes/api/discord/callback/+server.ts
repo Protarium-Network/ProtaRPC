@@ -17,7 +17,7 @@ export const GET: RequestHandler = async ({ locals, cookies, url }) => {
 			errorDescription
 		});
 
-		throw error(400, 'Discord authorisation failed.');
+		redirect(303, '/login?problem=denied');
 	}
 
 	const code = url.searchParams.get('code');
@@ -30,7 +30,8 @@ export const GET: RequestHandler = async ({ locals, cookies, url }) => {
 	const savedState = cookies.get('discord_auth_state');
 
 	if (state !== savedState) {
-		throw error(400, 'State mismatch.');
+		// Reloading this page after signing in also ends up here.
+		redirect(303, locals.discordAccount ? '/' : '/login?problem=expired');
 	}
 
 	cookies.delete('discord_auth_state', {

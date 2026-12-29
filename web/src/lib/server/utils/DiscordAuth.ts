@@ -75,9 +75,9 @@ export function getDiscordRedirectURI() {
 	return process.env.DISCORD_REDIRECT_URI ?? 'http://localhost:5173/api/discord/callback';
 }
 
-export function generateDiscordAuthURL() {
+export function generateDiscordAuthURL(existingState?: string) {
 	const discordClientId = process.env.DISCORD_CLIENT_ID;
-	const state = randomUUID();
+	const state = existingState || randomUUID();
 
 	if (discordClientId == null) {
 		console.error('null discordClientId found.');
