@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { and, count, desc, eq, exists, inArray, or, sql, type SQL } from 'drizzle-orm';
 import sharp from 'sharp';
 import { db } from './db';
-import { homebrewTitle, wiiUTitle, wiiuTitleTexts } from './db/schema';
-import { putIcon } from './storage';
+import { consoleTitle, homebrewTitle, wiiUTitle, wiiuTitleTexts } from './db/schema';
+import { getIcon, putIcon } from './storage';
 import { cleanText, homebrewIconKey, homebrewKey } from './utils/homebrew';
 import { fetchFromNintendo, tgaToPng, type WiiUTitleText } from './utils/idbe';
 import { titleIconKey } from './utils/titles';
@@ -51,6 +51,14 @@ export async function readIcon(file: FormDataEntryValue | null): Promise<Buffer 
 
 // Titles
 
+const titleIconUrl = (titleId: string, date: Date) =>
+	`/icons/titles/${titleId}?v=${date.getTime()}`;
+const homebrewIconUrl = (hash: string) => `/icons/homebrew/${hash}`;
+
+async function readConsoleTitle(titleId: string) {
+	return db.select().from(consoleTitle).where(eq(consoleTitle.titleId, titleId)).get();
+}
+
 export async function listTitles(search: string, filter: TitleFilter, page: number) {
 	const conditions: (SQL | undefined)[] = [];
 	if (filter === 'missing') conditions.push(eq(wiiUTitle.status, 'not_found'));
@@ -77,6 +85,18 @@ export async function listTitles(search: string, filter: TitleFilter, page: numb
 								)
 							)
 						)
+				),
+				exists(
+					db
+						.select({ one: sql`1` })
+						.from(consoleTitle)
+						.where(
+							and(
+								eq(consoleTitle.titleId, wiiUTitle.titleId),
+								eq(wiiUTitle.status, 'not_found'),
+								sql`${consoleTitle.name} like ${pattern} escape '\\'`
+							)
+						)
 				)
 			)
 		);
@@ -87,22 +107,23 @@ export async function listTitles(search: string, filter: TitleFilter, page: numb
 	const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 	const current = Math.min(Math.max(1, page), pages);
 
-	const titles = await db
-		.select()
+	const rows = await db
+		.select({ title: wiiUTitle, reported: consoleTitle })
 		.from(wiiUTitle)
+		.leftJoin(consoleTitle, eq(consoleTitle.titleId, wiiUTitle.titleId))
 		.where(where)
 		.orderBy(desc(wiiUTitle.fetchedAt), wiiUTitle.titleId)
 		.limit(PAGE_SIZE)
 		.offset((current - 1) * PAGE_SIZE);
 
-	const texts = titles.length
+	const texts = rows.length
 		? await db
 				.select()
 				.from(wiiuTitleTexts)
 				.where(
 					inArray(
 						wiiuTitleTexts.titleId,
-						titles.map((title) => title.titleId)
+						rows.map(({ title }) => title.titleId)
 					)
 				)
 		: [];
@@ -111,7 +132,17 @@ export async function listTitles(search: string, filter: TitleFilter, page: numb
 		total,
 		page: current,
 		pages,
-		titles: titles.map((title) => {
+		titles: rows.map(({ title, reported }) => {
+			if (title.status === 'not_found') {
+				return {
+					titleId: title.titleId,
+					name: reported?.name ?? null,
+					publisher: reported?.publisher ?? null,
+					icon: reported?.iconHash ? homebrewIconUrl(reported.iconHash) : null,
+					label: reported ? 'From our console' : 'Not found'
+				};
+			}
+
 			const own = texts.filter((text) => text.titleId === title.titleId);
 			const text = own.find((text) => text.language === 1) ?? own[0];
 
@@ -119,9 +150,8 @@ export async function listTitles(search: string, filter: TitleFilter, page: numb
 				titleId: title.titleId,
 				name: text ? (text.longName || text.shortName).replace(/\s+/g, ' ') : null,
 				publisher: text?.publisher || null,
-				icon: title.iconKey ? title.fetchedAt.getTime() : null,
-				isMissing: title.status === 'not_found',
-				isCustom: title.isCustom
+				icon: title.iconKey ? titleIconUrl(title.titleId, title.fetchedAt) : null,
+				label: title.isCustom ? 'Edited' : null
 			};
 		})
 	};
@@ -135,10 +165,21 @@ export async function readTitle(titleId: string) {
 		.where(eq(wiiuTitleTexts.titleId, titleId))
 		.orderBy(wiiuTitleTexts.language);
 
+	const reported = title?.status === 'not_found' ? await readConsoleTitle(titleId) : null;
+	if (reported) {
+		const { name, publisher, iconHash } = reported;
+		return {
+			status: 'console' as const,
+			isCustom: false,
+			icon: iconHash ? homebrewIconUrl(iconHash) : null,
+			texts: [{ language: 1, shortName: name, longName: name, publisher: publisher ?? '' }]
+		};
+	}
+
 	return {
 		status: title?.status ?? null,
 		isCustom: title?.isCustom ?? false,
-		icon: title?.iconKey ? title.fetchedAt.getTime() : null,
+		icon: title?.iconKey ? titleIconUrl(titleId, title.fetchedAt) : null,
 		texts: texts.map(({ language, shortName, longName, publisher }) => ({
 			language,
 			shortName,
@@ -168,8 +209,8 @@ async function replaceTitle(
 	});
 }
 
-/** Without a new icon the title keeps the one it has. */
-export async function saveTitle(titleId: string, texts: WiiUTitleText[], png: Buffer | null) {
+/** Without a new icon the title keeps the one it has, also when that came from the console. */
+export async function saveTitle(titleId: string, texts: WiiUTitleText[], newIcon: Buffer | null) {
 	const clean = texts
 		.map((text) => {
 			const longName = cleanText(text.longName) || cleanText(text.shortName);
@@ -187,6 +228,11 @@ export async function saveTitle(titleId: string, texts: WiiUTitleText[], png: Bu
 	}
 
 	const current = await db.select().from(wiiUTitle).where(eq(wiiUTitle.titleId, titleId)).get();
+	let png: Uint8Array | null = newIcon;
+	if (!png && !current?.iconKey) {
+		const hash = (await readConsoleTitle(titleId))?.iconHash;
+		if (hash) png = await getIcon(homebrewIconKey(hash));
+	}
 	const iconKey = png ? titleIconKey(titleId) : (current?.iconKey ?? null);
 	if (png) await putIcon(titleIconKey(titleId), png);
 
@@ -209,6 +255,7 @@ export async function deleteTitle(titleId: string) {
 	await db.transaction(async (tx) => {
 		await tx.delete(wiiuTitleTexts).where(eq(wiiuTitleTexts.titleId, titleId));
 		await tx.delete(wiiUTitle).where(eq(wiiUTitle.titleId, titleId));
+		await tx.delete(consoleTitle).where(eq(consoleTitle.titleId, titleId));
 	});
 }
 

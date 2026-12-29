@@ -1,8 +1,18 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { publishActivity } from '#lib/server/presence.ts';
-import { buildDiscordActivity, buildHomeActivity } from '#lib/server/utils/DiscordActivity.ts';
+import {
+	buildDiscordActivity,
+	buildHomeActivity,
+	buildHomebrewActivity
+} from '#lib/server/utils/DiscordActivity.ts';
 import { endDiscordHeadlessSession } from '#lib/server/utils/DiscordAuth.ts';
+import {
+	expectTitleName,
+	forgetTitle,
+	getStandardTitle,
+	isTrusted
+} from '#lib/server/utils/consoleTitles.ts';
 import { getTitle, isSystemTitle, normaliseTitleId } from '#lib/server/utils/titles.ts';
 
 export const POST: RequestHandler = async ({ request, locals }) => {
@@ -15,18 +25,30 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const titleId = normaliseTitleId(body);
 
 	if (isSystemTitle(titleId)) {
+		forgetTitle(locals.wiiU.id);
 		await publishActivity(accountId, titleId, buildHomeActivity());
 		return new Response(null, { status: 204 });
 	}
 
 	const title = await getTitle(titleId);
 	if (!title) {
+		const trusted = isTrusted(locals.wiiU.account.discordUserId);
+
+		// Everybody gets the standard name and icon. A trusted console is still asked, so it can change them.
+		const standard = trusted ? null : await getStandardTitle(titleId);
+		if (standard) {
+			await publishActivity(accountId, titleId, buildHomebrewActivity(standard));
+			return new Response(null, { status: 204 });
+		}
+
 		await endDiscordHeadlessSession(accountId);
 		// Nintendo does not know this title, so it is installed homebrew.
 		// "unknown" asks the plugin for the name that is stored on the console.
+		if (trusted) expectTitleName(locals.wiiU.id, titleId);
 		return new Response('unknown');
 	}
 
+	forgetTitle(locals.wiiU.id);
 	await publishActivity(accountId, titleId, buildDiscordActivity(title));
 	return new Response(null, { status: 204 });
 };
