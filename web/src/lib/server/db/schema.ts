@@ -114,3 +114,14 @@ export const homebrewTitle = sqliteTable('homebrew_title', {
 		.notNull()
 		.$defaultFn(() => new Date())
 });
+
+/** Installed titles that Nintendo does not know, as a trusted console has them. Everybody gets these. */
+export const consoleTitle = sqliteTable('console_title', {
+	titleId: text('title_id').primaryKey(),
+	name: text('name').notNull(),
+	publisher: text('publisher'),
+	iconHash: text('icon_hash'),
+	updatedAt: integer('updated_at', { mode: 'timestamp' })
+		.notNull()
+		.$defaultFn(() => new Date())
+});

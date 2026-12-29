@@ -145,6 +145,14 @@ A change shows on Discord at the next update from the console, within about half
 | The `admin` container keeps restarting | `ADMIN_PASSWORD` is empty or shorter than 16 characters |
 | Homebrew keeps its own name | The first field has to be the exact name Discord shows for it |
 
+## Names and icons of installed homebrew
+
+Nintendo does not know installed homebrew, so each console sends its own name and icon. To give everybody the same ones, put your
+Discord user ID in `TRUSTED_DISCORD_IDS` in `.env` and run `docker compose up -d`. Then start the title once on your console.
+From then on everybody who plays it gets your name and icon, and it shows up in the admin panel. What other consoles have is ignored.
+
+To copy your ID, turn on **Developer Mode** in Discord under **Advanced**, right-click your name and choose **Copy User ID**.
+
 ## Updating
 
 ```

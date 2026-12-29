@@ -65,8 +65,11 @@
 </h1>
 <p class="mt-1"><code>{data.titleId}</code></p>
 <p class="mt-1">
-	{#if data.status === 'not_found'}
-		Nintendo does not know this title, so Discord shows nothing for it yet.
+	{#if data.status === 'console'}
+		Nintendo does not know this title. The name and icon come from our own console, and everybody
+		gets them.
+	{:else if data.status === 'not_found'}
+		Nintendo does not know this title. Discord shows the name and icon of each player's own console.
 	{:else if data.isCustom}
 		This name and icon were entered here.
 	{:else if data.status === 'ok'}
@@ -101,11 +104,7 @@
 
 	<div class="flex flex-wrap items-center gap-6">
 		{#if data.icon}
-			<img
-				src="/icons/titles/{data.titleId}?v={data.icon}"
-				alt="The icon Discord shows now"
-				class="size-32 rounded"
-			/>
+			<img src={data.icon} alt="The icon Discord shows now" class="size-32 rounded" />
 		{/if}
 		<label class="min-w-0">
 			<span class="mb-1 block font-medium">{data.icon ? 'Replace the icon' : 'Icon'}</span>

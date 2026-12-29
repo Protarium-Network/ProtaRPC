@@ -54,12 +54,7 @@
 			<li>
 				<a href="/titles/{title.titleId}" class="flex items-center gap-4 py-3 hover:bg-base-200">
 					{#if title.icon}
-						<img
-							src="/icons/titles/{title.titleId}?v={title.icon}"
-							alt=""
-							loading="lazy"
-							class="size-12 shrink-0 rounded"
-						/>
+						<img src={title.icon} alt="" loading="lazy" class="size-12 shrink-0 rounded" />
 					{:else}
 						<span class="size-12 shrink-0 rounded bg-base-300"></span>
 					{/if}
@@ -69,10 +64,13 @@
 							<code>{title.titleId}</code>{title.publisher ? `, ${title.publisher}` : ''}
 						</span>
 					</span>
-					{#if title.isMissing}
-						<span class="shrink-0 text-sm font-semibold text-accent">Not found</span>
-					{:else if title.isCustom}
-						<span class="shrink-0 text-sm font-semibold">Edited</span>
+					{#if title.label}
+						<span
+							class={[
+								'shrink-0 text-sm font-semibold',
+								title.label === 'Not found' && 'text-accent'
+							]}>{title.label}</span
+						>
 					{/if}
 				</a>
 			</li>
