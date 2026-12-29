@@ -57,9 +57,6 @@ services:
       DATABASE_URL: file:/data/protarpc.db
       ICON_DIR: /data/icons
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      # A valid-length key so the shared schema's encryption util can load. NOT the real APP_KEY:
-      # the panel never reads encrypted Discord tokens, so it must not get the key that decrypts them.
-      APP_KEY: ${ADMIN_APP_KEY:?set ADMIN_APP_KEY in .env}
       BODY_SIZE_LIMIT: 5M
       PROTOCOL_HEADER: x-forwarded-proto
       R2_CLIENT_ID: ${R2_CLIENT_ID:-}

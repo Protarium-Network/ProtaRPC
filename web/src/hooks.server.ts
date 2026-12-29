@@ -1,12 +1,15 @@
 import type { Handle, ServerInit } from '@sveltejs/kit/hooks';
 import { verifySession } from '#lib/server/utils/session.ts';
 import { db } from '#lib/server/db/index.ts';
+import { getEncryption } from '#lib/server/db/customTypes.ts';
 import { authSession, discordAccount, wiiU } from '#lib/server/db/schema.ts';
 import { and, eq, isNull } from 'drizzle-orm';
 import { hash } from '#lib/server/utils/link.ts';
 import { startPresenceClearer } from '#lib/server/presence.ts';
 
 export const init: ServerInit = () => {
+	// Stop right away when APP_KEY is missing or wrong.
+	getEncryption();
 	startPresenceClearer();
 };
 

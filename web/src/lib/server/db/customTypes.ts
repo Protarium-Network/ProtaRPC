@@ -1,7 +1,12 @@
 import { customType } from 'drizzle-orm/sqlite-core';
 import { encryptionPurpose, EncryptionUtil } from '../utils/EncryptionUtil';
 
-const encryption = new EncryptionUtil();
+let encryption: EncryptionUtil | undefined;
+
+/** Reads APP_KEY on first use, because the admin panel loads the schema without having the key. */
+export function getEncryption(): EncryptionUtil {
+	return (encryption ??= new EncryptionUtil());
+}
 
 export function encryptedJson<T>(table: string) {
 	return (column: string) => {
@@ -12,10 +17,10 @@ export function encryptedJson<T>(table: string) {
 				return 'blob';
 			},
 			toDriver(value: T): Buffer {
-				return encryption.encryptJson(value, purpose);
+				return getEncryption().encryptJson(value, purpose);
 			},
 			fromDriver(value: Buffer): T {
-				return encryption.decryptJson<T>(value, purpose);
+				return getEncryption().decryptJson<T>(value, purpose);
 			}
 		})(column);
 	};
@@ -30,10 +35,10 @@ export function encryptedString(table: string) {
 				return 'blob';
 			},
 			toDriver(value: string): Buffer {
-				return encryption.encryptString(value, purpose);
+				return getEncryption().encryptString(value, purpose);
 			},
 			fromDriver(value: Buffer): string {
-				return encryption.decryptString(value, purpose);
+				return getEncryption().decryptString(value, purpose);
 			}
 		})(column);
 	};
