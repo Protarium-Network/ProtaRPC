@@ -2,12 +2,58 @@
 
 A Node website with a SQLite database. Database and icons are kept in the Docker volume `protarpc_data`.
 
-## Discord application
+## Discord Developer Portal
 
-1. Create an application on the [Discord developer portal](https://discord.com/developers/applications).
-2. Open **Getting Started** under **Discord Social SDK** and fill in the form, which enables the SDK. Signing in uses the scope `sdk.social_layer_presence`.
-3. Under **OAuth2**, add the redirect `https://YOUR-DOMAIN/api/discord/callback`.
-4. Copy the client ID and client secret. The secret belongs only in `.env`.
+### 1. Create the application
+
+1. Create a team on the [Teams page](https://discord.com/developers/teams), so more than one person can manage the application.
+2. Create an application on the [Applications page](https://discord.com/developers/applications). Name it `ProtaRPC` and assign it to the team.
+3. Under **General Information**, add the ProtaRPC logo as icon. People see the name and icon when they sign in.
+
+### 2. Set up OAuth2
+
+Open **OAuth2** in the menu on the left.
+
+1. Under **Redirects**, add exactly this address and save:
+
+   ```
+   https://rpc.example.com/api/discord/callback
+   ```
+
+2. Leave **Public Client** off. Discord's own guide turns it on to get started quickly, but ProtaRPC has a server that keeps the secret.
+3. Copy the **Client ID** to `DISCORD_CLIENT_ID` in `.env`.
+4. Create a **Client Secret** and put it in `DISCORD_CLIENT_SECRET` in `.env`. Never share it or put it on GitHub. If it leaks, reset it here,
+   change `.env` and run `docker compose up -d`.
+
+### 3. Enable the Social SDK
+
+Open **Getting Started** under **Discord Social SDK** in the menu on the left. Fill the form in truthfully, as a hobby project:
+
+| Question | Answer |
+| --- | --- |
+| Company Name | The name of your group |
+| Team Location, Full Name, Role | Your own |
+| Work Email | An address you really read |
+| Game website URL | `https://rpc.example.com` (optional) |
+| Estimated DAU range | The lowest choice, or empty when it is not launched yet |
+| Do you have a publisher? | No, the game is self-published |
+| Platforms | Only **Steam Deck/Linux** |
+
+Wii U is not in the list of platforms. Linux fits best, because the server is the part that talks to Discord. Do not choose Windows, iOS/Android
+or the consoles. If there is room for a description:
+
+> A free, non-commercial plugin that shows what you are playing on your Wii U as Discord Rich Presence.
+
+Press **Submit**. Nothing has to be downloaded: ProtaRPC only needs the access.
+
+### 4. Check
+
+- The redirect is saved and matches `SITE_URL`, with `https`.
+- **Public Client** is off.
+- **Downloads** under **Discord Social SDK** shows files, which means the SDK is enabled.
+
+ProtaRPC asks for the scopes `openid`, `identify` and `sdk.social_layer_presence`. It does not use chat, voice or lobbies, so there is no need to
+apply for higher limits. No bot and no uploaded Rich Presence pictures are needed either.
 
 ## Installing
 
@@ -23,6 +69,52 @@ with HTTPS in front of it, on the domain of `SITE_URL`.
 - The address is built in. After changing `SITE_URL`, run `docker compose up -d --build` again and build the plugin for the new address.
 - Discord has to be able to load the icons, so the site must be public.
 - Keep a backup of `.env` and of the volume. Without `APP_KEY` the stored Discord tokens cannot be read.
+
+## HTTPS
+
+Use a certificate that everyone trusts, such as one from Let's Encrypt. If your domain is at Cloudflare with **DNS only**, a
+Cloudflare Origin certificate does not work. A self-signed certificate does not work either.
+
+Example for nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name rpc.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/rpc.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/rpc.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+The plugin needs the `Authorization` and `Origin` headers, so pass them on unchanged. Do not put a bot check in front of the site:
+the plugin and Discord cannot pass it.
+
+## Checking
+
+| Address | Expected |
+| --- | --- |
+| `/login` | The website, without a certificate warning |
+| `/home.png` | The picture of the Wii U Menu |
+| `/api/wiiu/titles/000500001010EC00` | JSON with Mario Kart 8, so Nintendo's server can be reached |
+
+## Solving problems
+
+| Problem | Look at |
+| --- | --- |
+| The server does not start | `docker compose logs migrate web` |
+| The plugin gets a `403` | `SITE_URL` has to be exactly the `SERVER_URL` of the plugin. Rebuild after changing it |
+| Discord refuses signing in | The redirect has to match exactly, and the Social SDK has to be enabled |
+| Signed in, but nothing on Discord | The lines with `[DiscordAuth]` in `docker compose logs web` |
+
+Never run `docker compose down -v`: it deletes the database and the icons.
 
 ## Updating
 

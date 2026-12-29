@@ -16,9 +16,14 @@ Shows what you are playing on your Wii U on Discord, without a PC in between. Wo
 ## Using it
 
 1. Copy `ProtaRPC.wps` to `sd:/wiiu/environments/aroma/plugins` and restart the console.
-2. Sign in with Discord on the website of the server.
+2. Sign in with Discord on https://rpc.protarium.online, or on the website of your own server.
 3. On the Wii U, open the plugin menu (L + D-Pad down + Minus), go to **ProtaRPC > Account** and press A on **Link this console**.
 4. Enter the symbols you see on the website.
+
+Remove other plugins that send your Wii U status to Discord, otherwise both of them do it.
+
+A plugin works with one server only, because the address is built in. To use your own server, set up [`web/`](web/README.md) and
+build [`wiiu/`](wiiu/README.md) for its address.
 
 ## License
 

@@ -13,10 +13,10 @@ You need devkitPPC and [wut](https://github.com/devkitPro/wut), plus these libra
 - [libwuhbutils](https://github.com/wiiu-env/libwuhbutils)
 
 ```
-make SERVER_URL=https://rpc.example.com
+make SERVER_URL=https://rpc.protarium.online
 ```
 
-`SERVER_URL` has to be exactly the `SITE_URL` of the server. Run `make clean` before building for another address.
+Use the address of your own server if you host one. `SERVER_URL` has to be exactly the `SITE_URL` of the server. Run `make clean` before building for another address.
 Add `DEBUG=1` for logging. The path of this folder must not contain spaces.
 
 ## What it sends
