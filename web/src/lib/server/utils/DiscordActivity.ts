@@ -1,6 +1,6 @@
 import { ActivityPlatform, type DiscordActivity } from '#lib/types/discord.ts';
 import type { Homebrew } from './homebrew';
-import type { WiiUTitleText } from './idbe';
+import type { TitleResult } from './titles';
 
 const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID;
 const SITE_URL = process.env.SITE_URL?.replace(/\/+$/, '');
@@ -26,11 +26,14 @@ function buildActivity(name: string, image: string, publisher?: string | null): 
 	};
 }
 
-export function buildDiscordActivity(titleId: string, texts: WiiUTitleText[]): DiscordActivity {
+export function buildDiscordActivity(title: TitleResult): DiscordActivity {
+	const { titleId, iconKey, iconVersion, texts } = title;
 	const text = texts.find((text) => text.language === 1) ?? texts[0];
 	const name = (text?.longName || text?.shortName || titleId).replace(/\s+/g, ' ');
 
-	return buildActivity(name, `/api/wiiu/icons/${titleId}.png`, text?.publisher);
+	const image = iconKey ? `/api/wiiu/icons/${titleId}.png?v=${iconVersion}` : '/homebrew.png';
+
+	return buildActivity(name, image, text?.publisher);
 }
 
 export function buildHomebrewActivity({ name, author, iconHash }: Homebrew): DiscordActivity {

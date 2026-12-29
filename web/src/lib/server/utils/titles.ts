@@ -6,11 +6,18 @@ import { putIcon } from '../storage';
 
 export type TitleResult = {
 	titleId: string;
-	iconKey: string;
+	/** Null when a title was added without an icon. */
+	iconKey: string | null;
+	/** Changes together with the icon, so Discord does not keep showing an old one. */
+	iconVersion: number;
 	texts: { language: number; shortName: string; longName: string; publisher: string }[];
 };
 
 const inflight_requests = new Map<string, Promise<TitleResult | null>>();
+
+export const titleIconKey = (titleId: string) => `wiiu/icons/${titleId}.png`;
+
+const version = (date: Date) => Math.floor(date.getTime() / 1000);
 
 export function normaliseTitleId(titleId: string): string {
 	return titleId.replace(/^0x/i, '').toUpperCase().padStart(16, '0');
@@ -49,7 +56,7 @@ async function load(titleId: string): Promise<TitleResult | null> {
 			})
 			.from(wiiuTitleTexts)
 			.where(eq(wiiuTitleTexts.titleId, titleId));
-		return { titleId, iconKey: title.iconKey!, texts };
+		return { titleId, iconKey: title.iconKey, iconVersion: version(title.fetchedAt), texts };
 	}
 
 	const fetched = await fetchFromNintendo(titleId);
@@ -58,11 +65,15 @@ async function load(titleId: string): Promise<TitleResult | null> {
 		return null;
 	}
 
-	const iconKey = `wiiu/icons/${titleId}.png`;
+	const iconKey = titleIconKey(titleId);
+	const fetchedAt = new Date();
 	await putIcon(iconKey, fetched.png);
 
 	await db.transaction(async (tx) => {
-		await tx.insert(wiiUTitle).values({ titleId, status: 'ok', iconKey }).onConflictDoNothing();
+		await tx
+			.insert(wiiUTitle)
+			.values({ titleId, status: 'ok', iconKey, fetchedAt })
+			.onConflictDoNothing();
 
 		if (fetched.texts.length) {
 			await tx
@@ -72,5 +83,5 @@ async function load(titleId: string): Promise<TitleResult | null> {
 		}
 	});
 
-	return { titleId, iconKey, texts: fetched.texts };
+	return { titleId, iconKey, iconVersion: version(fetchedAt), texts: fetched.texts };
 }

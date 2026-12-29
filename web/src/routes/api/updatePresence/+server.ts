@@ -27,6 +27,6 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		return new Response('unknown');
 	}
 
-	await publishActivity(accountId, titleId, buildDiscordActivity(title.titleId, title.texts));
+	await publishActivity(accountId, titleId, buildDiscordActivity(title));
 	return new Response(null, { status: 204 });
 };

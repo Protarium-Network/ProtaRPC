@@ -116,6 +116,35 @@ the plugin and Discord cannot pass it.
 
 Never run `docker compose down -v`: it deletes the database and the icons.
 
+## Admin panel
+
+An internal website to choose how games and homebrew look on Discord:
+
+- add games that Nintendo does not know
+- change a wrong name or icon
+- give homebrew another name, author or icon
+
+It is a separate container that shares the database and icons with the public server. **Never add it to the public nginx or Caddy**: whoever gets in can change what everybody's Discord shows. Reach it through a private network such as Tailscale.
+
+1. Add this to `.env`. The password needs at least 16 characters; `openssl rand -hex 16` makes a good one.
+
+   ```
+   COMPOSE_PROFILES=admin
+   ADMIN_PASSWORD=
+   ```
+
+2. Run `docker compose up -d --build`. The other containers keep working the same way.
+3. Point the private proxy at the service **`admin`**, port **`3000`**, on the Docker network. On the server itself it is at `127.0.0.1:3002` (change that with `ADMIN_PORT_ON_HOST`).
+4. The proxy has to keep the `Host` header and send `X-Forwarded-Proto`. `tailscale serve` does both. Otherwise saving fails with "Cross-site POST form submissions are forbidden".
+5. Open it and sign in. The user name can be anything, the password is `ADMIN_PASSWORD`.
+
+A change shows on Discord at the next update from the console, within about half a minute.
+
+| Problem | Solution |
+| --- | --- |
+| The `admin` container keeps restarting | `ADMIN_PASSWORD` is empty or shorter than 16 characters |
+| Homebrew keeps its own name | The first field has to be the exact name Discord shows for it |
+
 ## Updating
 
 ```

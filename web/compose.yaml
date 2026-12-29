@@ -6,6 +6,8 @@ x-protarpc: &protarpc
     DATABASE_URL: file:/data/protarpc.db
     ICON_DIR: /data/icons
     DISCORD_REDIRECT_URI: ${SITE_URL:?set SITE_URL in .env}/api/discord/callback
+    # Only for the admin panel.
+    ADMIN_PASSWORD: ''
   volumes:
     - data:/data
 
@@ -38,6 +40,44 @@ services:
         - node
         - -e
         - "fetch('http://127.0.0.1:3000/login').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Internal, only started with COMPOSE_PROFILES=admin. Do not add it to a public reverse proxy.
+  admin:
+    profiles: [admin]
+    build:
+      context: .
+      target: admin
+      args:
+        SITE_URL: ${SITE_URL}
+    environment:
+      DATABASE_URL: file:/data/protarpc.db
+      ICON_DIR: /data/icons
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      BODY_SIZE_LIMIT: 5M
+      PROTOCOL_HEADER: x-forwarded-proto
+      R2_CLIENT_ID: ${R2_CLIENT_ID:-}
+      R2_BUCKET_NAME: ${R2_BUCKET_NAME:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    volumes:
+      - data:/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - '127.0.0.1:${ADMIN_PORT_ON_HOST:-3002}:3000'
+    restart: unless-stopped
+    healthcheck:
+      # Without the password the panel answers 401, so that means it works.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.status === 401 ? 0 : 1)).catch(() => process.exit(1))"
       interval: 30s
       timeout: 5s
       retries: 5
