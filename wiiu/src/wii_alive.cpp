@@ -248,6 +248,9 @@ namespace {
             fclose(file);
         }
         const std::string text = std::string("ProtaRPC test: ") + (sReady ? "ready" : "NOT READY") + ". Last Wii game: " + line;
+        // Long enough to read, and kept until it can be shown: at the start of the console it is not always possible yet.
+        NotificationModule_SetDefaultValue(NOTIFICATION_MODULE_NOTIFICATION_TYPE_INFO, NOTIFICATION_MODULE_DEFAULT_OPTION_KEEP_UNTIL_SHOWN, true);
+        NotificationModule_SetDefaultValue(NOTIFICATION_MODULE_NOTIFICATION_TYPE_INFO, NOTIFICATION_MODULE_DEFAULT_OPTION_DURATION_BEFORE_FADE_OUT, 20.0f);
         NotificationModule_AddInfoNotification(text.c_str());
     }
 #endif
