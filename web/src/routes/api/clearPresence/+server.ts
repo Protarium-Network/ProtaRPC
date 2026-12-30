@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { eq } from 'drizzle-orm';
 import { db } from '#lib/server/db/index.ts';
+import { inOrder } from '#lib/server/presence.ts';
 import { presenceSession } from '#lib/server/db/schema.ts';
 import { endDiscordHeadlessSession } from '#lib/server/utils/DiscordAuth.ts';
 
@@ -10,11 +11,12 @@ export const POST: RequestHandler = async ({ locals }) => {
 		throw error(401, 'Authentication Required');
 	}
 
-	await endDiscordHeadlessSession(locals.wiiU.account.id);
+	const accountId = locals.wiiU.account.id;
 
-	await db
-		.delete(presenceSession)
-		.where(eq(presenceSession.discordAccountId, locals.wiiU.account.id));
+	await inOrder(accountId, async () => {
+		await endDiscordHeadlessSession(accountId);
+		await db.delete(presenceSession).where(eq(presenceSession.discordAccountId, accountId));
+	});
 
 	return new Response(null, { status: 204 });
 };
