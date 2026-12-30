@@ -1,0 +1,1 @@
+ALTER TABLE `presence_session` ADD `alive_id` text;

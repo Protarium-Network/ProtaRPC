@@ -75,7 +75,9 @@ export const presenceSession = sqliteTable('presence_session', {
 		.$defaultFn(() => new Date()),
 	lastSyncedAt: integer('last_synced_at', { mode: 'timestamp' }),
 	// Keep the status until then, although the console is silent because it is in Wii mode.
-	holdUntil: integer('hold_until', { mode: 'timestamp' })
+	holdUntil: integer('hold_until', { mode: 'timestamp' }),
+	// The ID a Wii game reports with that the console is still on.
+	aliveId: text('alive_id')
 });
 
 export const wiiUTitle = sqliteTable('wii_u_title', {

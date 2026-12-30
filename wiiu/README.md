@@ -30,4 +30,20 @@ Every 30 seconds, while an app is open and the console is linked:
 For Wii and GameCube games both requests also have the header `X-ProtaRPC-Mode: wii`. The console restarts in Wii mode, where no plugin
 runs, so the server keeps the status until it hears from the console again, for at most 3 hours.
 
+## Signs of life from Wii games
+
+`alive/alive.c` runs inside the Wii system software while a Wii game from the Wii U Menu is played, and tells the server every 30 seconds
+that the console is still on. When that stops, the server ends the status after 3 minutes. The plugin sends the ID it uses in the header
+`X-ProtaRPC-Alive`.
+
+- The plugin puts it into a copy of the boot file on the RAM disk. Nothing on the console's storage changes, and it is gone after a restart.
+- Files or a system version it does not know are left alone. The status then stays for at most 3 hours, as before.
+- It works together with [ProMote](https://github.com/yossariano/fakemote-wiiupro), which this method comes from.
+- GameCube games (Nintendont) are left alone.
+- The game can only use plain http, so this goes through a Protag server: `make PROTAG_HOST=...`, `tag.protarium.online` by default.
+- It can be turned off in the plugin's menu.
+
+`src/alive_bin.h` is made by `alive/build.sh`, which needs devkitARM and Python 3. To find out what goes wrong on a console, run it with
+`LOG=1` and build the plugin with `ALIVE_LOG=1`: the plugin then writes what the last Wii game reported to `sd:/wiiu/protarpc-wii.txt`.
+
 The icon of a `.wuhb` or an installed title that Nintendo does not know is uploaded once each time the app starts, to `/api/homebrew/icon`.

@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { inOrder, isWiiMode, publishActivity } from '#lib/server/presence.ts';
+import { getWiiMode, inOrder, publishActivity } from '#lib/server/presence.ts';
 import { getIcon } from '#lib/server/storage.ts';
 import { rememberTitleName } from '#lib/server/utils/consoleTitles.ts';
 import { buildHomebrewActivity } from '#lib/server/utils/DiscordActivity.ts';
@@ -26,7 +26,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		}
 
 		const activity = buildHomebrewActivity(await applyCustomHomebrew(homebrew));
-		await publishActivity(wiiU.account.id, 'homebrew', activity, isWiiMode(request));
+		await publishActivity(wiiU.account.id, 'homebrew', activity, getWiiMode(request));
 	});
 
 	// "icon" asks the plugin to upload the icon again.

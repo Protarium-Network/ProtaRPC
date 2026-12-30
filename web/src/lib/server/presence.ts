@@ -17,8 +17,34 @@ type PresenceSession = typeof presenceSession.$inferSelect;
 
 const SWEEP_INTERVAL_MS = 30_000;
 
+/** A Wii game that reports itself does so every half minute. A short network problem may not end it. */
+export const WII_ALIVE_HOLD_MS = 3 * 60_000;
+
+export type WiiMode = {
+	/** What the game reports with, when it can. See wiiu/alive. */
+	aliveId: string | null;
+};
+
+export const isAliveId = (id: unknown): id is string =>
+	typeof id === 'string' && /^[0-9a-f]{32}$/.test(id);
+
 /** Wii games restart the console in Wii mode, where the plugin cannot send anything. */
-export const isWiiMode = (request: Request) => request.headers.get('x-protarpc-mode') === 'wii';
+export function getWiiMode(request: Request): WiiMode | null {
+	if (request.headers.get('x-protarpc-mode') !== 'wii') return null;
+	const id = request.headers.get('x-protarpc-alive');
+	return { aliveId: isAliveId(id) ? id : null };
+}
+
+/**
+ * A sign of life from a Wii game. From the first one on, the status ends soon after they stop.
+ * Before that nobody knows whether they get through, so it keeps the long time.
+ */
+export async function keepWiiGame(aliveId: string) {
+	await db
+		.update(presenceSession)
+		.set({ holdUntil: new Date(Date.now() + WII_ALIVE_HOLD_MS) })
+		.where(eq(presenceSession.aliveId, aliveId));
+}
 
 const MAX_WAIT_MS = 10_000;
 const queues = new Map<string, Promise<unknown>>();
@@ -48,17 +74,18 @@ export async function publishActivity(
 	discordAccountId: string,
 	titleId: string,
 	activity: DiscordActivity,
-	wiiMode = false
+	wiiMode: WiiMode | null = null
 ) {
 	const now = new Date();
 	const holdUntil = wiiMode ? new Date(now.getTime() + WII_MODE_HOLD_MS) : null;
+	const aliveId = wiiMode?.aliveId ?? null;
 
 	const [session] = await db
 		.insert(presenceSession)
-		.values({ discordAccountId, titleId, lastSyncedAt: now, holdUntil })
+		.values({ discordAccountId, titleId, lastSyncedAt: now, holdUntil, aliveId })
 		.onConflictDoUpdate({
 			target: presenceSession.discordAccountId,
-			set: { titleId, lastSyncedAt: now, holdUntil }
+			set: { titleId, lastSyncedAt: now, holdUntil, aliveId }
 		})
 		.returning({ discordToken: presenceSession.discordToken });
 

@@ -1,12 +1,14 @@
 #include "notifications/notification_defines.h"
 #include "homebrew.h"
 #include "utils/logger.h"
+#include "wii_alive.h"
 #include <coreinit/thread.h>
 #include <coreinit/title.h>
 #include <coreinit/time.h>
 #include <cstdint>
 #include <wups.h>
 #include <wups/config/WUPSConfigCategory.h>
+#include <wups/config/WUPSConfigItemBoolean.h>
 #include <notifications/notifications.h>
 #include <wups/config_api.h>
 #include <curl/curl.h>
@@ -24,11 +26,12 @@
 **/
 WUPS_PLUGIN_NAME("ProtaRPC");
 WUPS_PLUGIN_DESCRIPTION("Shows your Wii U games and homebrew on Discord");
-WUPS_PLUGIN_VERSION("v1.2.0");
+WUPS_PLUGIN_VERSION("v1.3.0");
 WUPS_PLUGIN_AUTHOR("Protarium Network");
-WUPS_PLUGIN_LICENSE("MIT");
+WUPS_PLUGIN_LICENSE("GPLv2");
 
 #define TOKEN_STORAGE_KEY                 "deviceToken"
+#define WII_ALIVE_STORAGE_KEY             "wiiAlive"
 
 /**
     All of this defines can be used in ANY file.
@@ -43,6 +46,9 @@ constexpr const char *SERVER_URL = PROTARPC_SERVER_URL;
 constexpr int PRESENCE_INTERVAL_SECONDS = 30;
 
 bool curlIsReady = false;
+
+// Whether Wii games from the Wii U Menu tell the server that the console is still on.
+bool sWiiAlive = true;
 
 enum class LinkState : uint32_t {
     Unlinked = 0,
@@ -140,6 +146,11 @@ long httpPost(const std::string &url, const std::string &body, std::string &resp
     if (wiiMode) {
         // The last sign of life until the console is back from Wii mode, so the server has to keep the status.
         headers = curl_slist_append(headers, "X-ProtaRPC-Mode: wii");
+        // With this the server hears from the game itself, and notices when the console is turned off.
+        const std::string aliveId = sWiiAlive ? wiiAliveId() : "";
+        if (!aliveId.empty()) {
+            headers = curl_slist_append(headers, ("X-ProtaRPC-Alive: " + aliveId).c_str());
+        }
     }
     if (!token.empty()) {
         std::string auth = "Authorization: Bearer " + token;
@@ -444,6 +455,11 @@ void addCustomItem(WUPSConfigCategoryHandle catHandle, const char *displayName,
     }
 }
 
+void wiiAliveChanged(ConfigItemBoolean *, bool enabled) {
+    // Used from the next start of the console: the running system keeps what it has.
+    WUPSStorageAPI::Store(WII_ALIVE_STORAGE_KEY, enabled);
+}
+
 WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle rootHandle) {
     // To use the C++ API, we create new WUPSConfigCategory from the root handle!
     WUPSConfigCategory root = WUPSConfigCategory(rootHandle);
@@ -456,6 +472,10 @@ WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle ro
         addCustomItem(accountCat.getHandle(), "Link code", linkCodeValueDisplay, nullptr, nullptr);
         addCustomItem(accountCat.getHandle(), "Unlink this console", unlinkValueDisplay, nullptr, unlinkItemInput);
         root.add(std::move(accountCat));
+
+        auto wiiCat = WUPSConfigCategory::Create("Wii games on the Wii U Menu");
+        wiiCat.add(WUPSConfigItemBoolean::Create(WII_ALIVE_STORAGE_KEY, "Notice when the console is turned off (restart after changing)", true, sWiiAlive, wiiAliveChanged));
+        root.add(std::move(wiiCat));
     } catch (std::exception &e) {
         DEBUG_FUNCTION_LINE_ERR("Creating config menu failed: %s", e.what());
         return WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
@@ -487,6 +507,9 @@ INITIALIZE_PLUGIN() {
 
     WUPSStorageError storageRes;
     if ((storageRes = WUPSStorageAPI::GetOrStoreDefault(TOKEN_STORAGE_KEY, sDeviceToken, std::string(""))) != WUPS_STORAGE_ERROR_SUCCESS) {
+        DEBUG_FUNCTION_LINE_ERR("GetOrStoreDefault failed: %s (%d)", WUPSStorageAPI_GetStatusStr(storageRes), storageRes);
+    }
+    if ((storageRes = WUPSStorageAPI::GetOrStoreDefault(WII_ALIVE_STORAGE_KEY, sWiiAlive, true)) != WUPS_STORAGE_ERROR_SUCCESS) {
         DEBUG_FUNCTION_LINE_ERR("GetOrStoreDefault failed: %s (%d)", WUPSStorageAPI_GetStatusStr(storageRes), storageRes);
     }
     if ((storageRes = WUPSStorageAPI::SaveStorage()) != WUPS_STORAGE_ERROR_SUCCESS) {
@@ -521,6 +544,10 @@ ON_APPLICATION_START() {
     // Requests of the previous app ended together with it.
     sApp            = {};
     requestInFlight = false;
+
+    if (sWiiAlive && !getDeviceToken().empty()) {
+        prepareWiiAlive(getDeviceToken());
+    }
 
     startPresenceLoop();
     sendPresenceNow();
