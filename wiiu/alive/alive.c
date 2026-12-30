@@ -29,6 +29,7 @@ int os_ioctl(int fd, u32 command, const void *in, u32 in_size, void *out, u32 ou
 int os_ioctlv(int fd, u32 command, u32 in_count, u32 out_count, void *vectors);
 #ifdef ALIVE_LOG
 int os_write(int fd, const void *data, u32 size);
+void os_sync_after_write(const void *data, u32 size);
 #endif
 
 #define SHARED static __attribute__((aligned(32)))
@@ -71,10 +72,55 @@ enum { SO_CLOSE = 3, SO_CONNECT = 4, SO_SENDTO = 13, SO_SOCKET = 15, SO_GETHOSTI
 enum { STEP_KD = 1, STEP_OPEN, STEP_STARTUP, STEP_ADDRESS, STEP_NAME, STEP_SOCKET, STEP_CONNECT, STEP_SEND, STEP_DONE };
 static int result; /* of the step that failed */
 
+#ifdef ALIVE_LOG
+/* For finding out what goes wrong on a real console: every step before it is tried, in a file the
+ * plugin reads. Nothing more once it worked, and never without end: this is flash memory. */
+#define LOG_PATH "/shared2/sys/protarpc.bin"
+#define BUSY 0x7FFFFFFF
+SHARED u8 log_attributes[0x4C];
+SHARED u32 log_words[8];
+static int log_writes;
+
+static void log_step(int step, int outcome)
+{
+    int fd;
+
+    if (log_writes >= 60)
+        return;
+    if (!log_writes) {
+        fd = os_open("/dev/fs", 0);
+        if (fd >= 0) {
+            copy(log_attributes + 6, LOG_PATH, 64);
+            log_attributes[70] = log_attributes[71] = log_attributes[72] = 3;
+            os_ioctl(fd, 9, log_attributes, 0x4C, 0, 0); /* create; fails when it is there already */
+            os_close(fd);
+        }
+    }
+    log_writes++;
+    fd = os_open(LOG_PATH, 2);
+    if (fd >= 0) {
+        log_words[0] = step;
+        log_words[1] = outcome;
+        log_words[2] = log_writes;
+        os_sync_after_write(log_words, 32);
+        os_write(fd, log_words, 12);
+        os_close(fd);
+    }
+    if (step == STEP_DONE)
+        log_writes = 60;
+}
+#define trying(step) log_step(step, BUSY)
+#else
+#define log_step(step, outcome) (void)(step)
+#define trying(step) (void)0
+#endif
+
 static int start_network(void)
 {
-    int tries;
-    const int kd = os_open("/dev/net/kd/request", 0);
+    int tries, kd;
+
+    trying(STEP_KD);
+    kd = os_open("/dev/net/kd/request", 0);
 
     if (kd >= 0) {
         /* "Already started" is fine too */
@@ -84,12 +130,15 @@ static int start_network(void)
         result = kd;
         return STEP_KD;
     }
+    trying(STEP_OPEN);
     net = os_open("/dev/net/ip/top", 0);
     if (net < 0) {
         result = net;
         return STEP_OPEN;
     }
+    trying(STEP_STARTUP);
     result = os_ioctl(net, SO_STARTUP, 0, 0, 0, 0);
+    trying(STEP_ADDRESS);
     for (tries = 0; tries < 15; tries++) {
         if (os_ioctl(net, SO_GETHOSTID, 0, 0, 0, 0))
             return 0;
@@ -120,12 +169,14 @@ static u32 look_up(void)
 
 static int report(void)
 {
-    const u32 address = look_up();
     int sock, step = STEP_CONNECT;
-    u32 i;
+    u32 address, i;
 
+    trying(STEP_NAME);
+    address = look_up();
     if (!address)
         return STEP_NAME;
+    trying(STEP_SOCKET);
     params[0] = 2; /* AF_INET, SOCK_STREAM */
     params[1] = 1;
     params[2] = 0;
@@ -134,6 +185,7 @@ static int report(void)
         result = sock;
         return STEP_SOCKET;
     }
+    trying(STEP_CONNECT);
     for (i = 0; i < 9; i++)
         params[i] = 0;
     params[0] = sock;
@@ -142,6 +194,7 @@ static int report(void)
     params[3] = address;
     result = os_ioctl(net, SO_CONNECT, params, 36, 0, 0);
     if (result >= 0) {
+        trying(STEP_SEND);
         vectors[0].data = text;
         vectors[0].size = copy(text, config.request, sizeof(text));
         for (i = 0; i < 10; i++)
@@ -161,52 +214,22 @@ static int report(void)
     return step;
 }
 
-#ifdef ALIVE_LOG
-/* For finding out what goes wrong on a real console: the last step, in a file the plugin reads */
-static void log_step(int step)
-{
-    static int last_step = -1;
-    static u32 count;
-    int fd;
-
-    count++;
-    if (step == last_step)
-        return;
-    last_step = step;
-    fd = os_open("/dev/fs", 0);
-    if (fd >= 0) {
-        for (u32 i = 0; i < 0x4C; i++)
-            answer[i] = 0;
-        copy(answer + 6, "/tmp/protarpc.bin", 64);
-        answer[70] = answer[71] = answer[72] = 3;
-        os_ioctl(fd, 9, answer, 0x4C, 0, 0); /* create; fails when it is there already */
-        os_close(fd);
-    }
-    fd = os_open("/tmp/protarpc.bin", 2);
-    if (fd >= 0) {
-        params[0] = step;
-        params[1] = result;
-        params[2] = count;
-        os_write(fd, params, 12);
-        os_close(fd);
-    }
-}
-#else
-#define log_step(step) (void)(step)
-#endif
-
 int main(void)
 {
     queue = os_queue_create(queue_buffer, 8);
     if (queue < 0)
         return 0;
+#ifdef ALIVE_LOG
+    wait_for(5 * SECOND);
+    log_step(0, 0); /* it runs */
+#endif
     wait_for(FIRST_WAIT);
     for (;;) {
         int step = net < 0 ? start_network() : 0;
 
         if (!step)
             step = report();
-        log_step(step);
+        log_step(step, result);
         if (step != STEP_DONE && net >= 0) {
             /* A game may have stopped the network, so begin again */
             os_close(net);

@@ -20,6 +20,9 @@ _start:
     syscall os_write, 0x1F
     syscall os_ioctl, 0x21
     syscall os_ioctlv, 0x22
+#ifdef ALIVE_LOG
+    syscall os_sync_after_write, 0x40
+#endif
 
     .section .stack, "aw", %nobits
     .align 5

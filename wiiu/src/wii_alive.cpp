@@ -256,7 +256,7 @@ namespace {
             sLastGame = "the Wii storage did not open";
             return;
         }
-        const auto data = storage.read("/vol/protarpc_cmpt/tmp/protarpc.bin");
+        const auto data = storage.read("/vol/protarpc_cmpt/shared2/sys/protarpc.bin");
         storage.unmount("/vol/protarpc_cmpt");
         if (data.size() < 12) {
             sLastGame = "nothing reported yet";
@@ -264,9 +264,15 @@ namespace {
         }
         uint32_t words[3];
         memcpy(words, data.data(), sizeof(words));
-        char line[64];
-        snprintf(line, sizeof(line), "step %u of 9, result %d, try %u", static_cast<unsigned>(words[0]),
-                 static_cast<int>(words[1]), static_cast<unsigned>(words[2]));
+        char line[80];
+        if (words[0] == 0) {
+            snprintf(line, sizeof(line), "started, but no step yet (%u)", static_cast<unsigned>(words[2]));
+        } else if (words[1] == 0x7FFFFFFF) {
+            snprintf(line, sizeof(line), "stuck at step %u of 9 (%u)", static_cast<unsigned>(words[0]), static_cast<unsigned>(words[2]));
+        } else {
+            snprintf(line, sizeof(line), "step %u of 9, result %d (%u)", static_cast<unsigned>(words[0]),
+                     static_cast<int>(words[1]), static_cast<unsigned>(words[2]));
+        }
         sLastGame = line;
     }
 #endif
