@@ -42,6 +42,13 @@ export function buildHomebrewActivity({ name, author, iconHash }: Homebrew): Dis
 	return buildActivity(name, image, author);
 }
 
+export function buildWiiActivity(name: string, imageUrl: string | null): DiscordActivity {
+	const activity = buildActivity(name, '/homebrew.png');
+	activity.details = 'Playing on Wii';
+	if (imageUrl) activity.assets!.large_image = imageUrl;
+	return activity;
+}
+
 export function buildHomeActivity(): DiscordActivity {
 	const activity = buildActivity('Wii U Menu', '/home.png');
 	delete activity.details;
