@@ -116,6 +116,18 @@ the plugin and Discord cannot pass it.
 
 Never run `docker compose down -v`: it deletes the database and the icons.
 
+## Wii games from Protag
+
+In Wii mode the plugin cannot run. RiftWii, USB Loader GX and WiiFlow report every game they start to
+[Protag](https://github.com/Protarium-Network/protag), and Protag can pass that on:
+
+1. Put the same random value in `PROTAG_SECRET` here and in `PROTARPC_SECRET` of Protag.
+2. Set `PROTARPC_URL` of Protag to this server.
+3. Run `docker compose up -d` for both.
+
+It works for players who signed in on both sites with the same Discord account. The game stays until the player is back in the
+Wii U Menu, until Protag says that it ended, or for at most 3 hours.
+
 ## Admin panel
 
 An internal website to choose how games and homebrew look on Discord:
