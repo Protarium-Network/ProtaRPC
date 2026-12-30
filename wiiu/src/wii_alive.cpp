@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <coreinit/filesystem_fsa.h>
 #include <coreinit/time.h>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -19,7 +20,6 @@
 #include <vector>
 
 #ifdef ALIVE_LOG
-#include <cstdio>
 #include <notifications/notifications.h>
 #endif
 
@@ -37,7 +37,7 @@ namespace {
     std::mutex sMutex;
     std::string sId;
     bool sReady = false;
-    const char *sStatus = "Not started";
+    std::string sStatus = "Not started";
     std::vector<uint8_t> sOurHeader; // of the file as we left it, with its SHA-1
 
     // Words of MCP (system 5.5.x). The entry of the table goes last, when everything it needs is there.
@@ -74,23 +74,33 @@ namespace {
         return Mocha_IOSUKernelWrite32(address, value) == MOCHA_RESULT_SUCCESS && readWord(address, now) && now == value;
     }
 
+    Redirection unknown(const char *reason, uint32_t address, uint32_t value) {
+        char text[80];
+        snprintf(text, sizeof(text), "%s (%08x: %08x)", reason, static_cast<unsigned>(address), static_cast<unsigned>(value));
+        sStatus = text;
+        return Redirection::Unknown;
+    }
+
     Redirection getRedirection() {
         size_t stock = 0, changed = 0;
         uint32_t now = 0;
         for (const Word &word : REDIRECTION) {
             if (!readWord(word.address, now)) {
-                return Redirection::Unknown;
+                return unknown("No access to the system", word.address, 0);
+            }
+            if (now != word.stock && now != word.changed) {
+                return unknown("Unknown system or other plugin", word.address, now);
             }
             stock += now == word.stock;
             changed += now == word.changed;
         }
         if (!readWord(SIGNATURE.address, now) || (now != SIGNATURE.stock && now != SIGNATURE.changed)) {
-            return Redirection::Unknown;
+            return unknown("Unknown system or other plugin", SIGNATURE.address, now);
         }
         if (changed == std::size(REDIRECTION) && now == SIGNATURE.changed) {
             return Redirection::On;
         }
-        return stock == std::size(REDIRECTION) ? Redirection::Off : Redirection::Unknown;
+        return stock == std::size(REDIRECTION) ? Redirection::Off : unknown("Half changed by another plugin", SIGNATURE.address, now);
     }
 
     // Nintendo's file is used again. The entry of the table goes first.
@@ -269,11 +279,16 @@ void prepareWiiAlive(const std::string &secret) {
     }
 
     // Again at every start of an app: ProMote makes the file anew when its settings change.
-    sReady                   = false;
+    sReady = false;
+    // Opened for every app: what Mocha opens belongs to one app, and is not valid in the next.
+    if (Mocha_InitLibrary() != MOCHA_RESULT_SUCCESS) {
+        sStatus = "Mocha is not available";
+        return;
+    }
     const Redirection before = getRedirection();
     Storage storage;
     if (before == Redirection::Unknown) {
-        sStatus = "Unknown system, or changed by another plugin";
+        // getRedirection() has set the status.
     } else if (!storage.mount("/dev/ramdisk01", RAM_MOUNT)) {
         sStatus = "The RAM disk did not open";
     } else {
@@ -284,11 +299,12 @@ void prepareWiiAlive(const std::string &secret) {
         }
     }
     if (!sReady) {
-        DEBUG_FUNCTION_LINE_ERR("Wii games cannot report: %s", sStatus);
+        DEBUG_FUNCTION_LINE_ERR("Wii games cannot report: %s", sStatus.c_str());
     }
 #ifdef ALIVE_LOG
     readLastGame(storage);
 #endif
+    Mocha_DeInitLibrary();
 }
 
 std::string wiiAliveId() {
