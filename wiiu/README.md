@@ -39,7 +39,7 @@ that the console is still on. When that stops, the server ends the status after 
 - The plugin puts it into a copy of the boot file on the RAM disk. Nothing on the console's storage changes, and it is gone after a restart.
 - Files or a system version it does not know are left alone. The status then stays for at most 3 hours, as before.
 - It works together with [ProMote](https://github.com/yossariano/fakemote-wiiupro), which this method comes from.
-- GameCube games (Nintendont) are left alone.
+- It also works in GameCube games: Nintendont keeps the network of the Wii system software running.
 - The game can only use plain http, so this goes through a Protag server: `make PROTAG_HOST=...`, `tag.protarium.online` by default.
 - It can be turned off in the plugin's menu.
 

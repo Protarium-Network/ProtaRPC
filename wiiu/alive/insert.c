@@ -60,15 +60,6 @@ static u32 *pool_mapping(u32 *elf, const struct ph *ph, u32 n, u32 size, u32 *at
     return found;
 }
 
-/* Nintendont takes over this IOS, so it is left alone */
-static int for_nintendont(const u32 *at, u32 size)
-{
-    for (; size >= 12; size -= 4, at++)
-        if (at[0] == 0x49014788 && at[1] == 0x46C0E001 && at[2] == 0x12FFFE00)
-            return 1;
-    return 0;
-}
-
 /* again: the piece of insert.S, up to again_end */
 void add_alive(u32 *image, const struct payload *all, const u32 *again, const u32 *again_end)
 {
@@ -81,7 +72,7 @@ void add_alive(u32 *image, const struct payload *all, const u32 *again, const u3
         return;
     elf = (u32 *)((u8 *)image + image[0] + image[1]);
     n = elf[11] >> 16;
-    if (elf[0] != 0x7F454C46 || elf[7] != 0x34 || n < 4 || n > 100 || for_nintendont(elf, image[2] & ~3u))
+    if (elf[0] != 0x7F454C46 || elf[7] != 0x34 || n < 4 || n > 100)
         return;
     ph = (struct ph *)(elf + 13);
     for (i = 3; i < n; i++) {
