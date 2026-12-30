@@ -17,8 +17,8 @@ type PresenceSession = typeof presenceSession.$inferSelect;
 
 const SWEEP_INTERVAL_MS = 30_000;
 
-/** A Wii game that reports itself does so every half minute. A short network problem may not end it. */
-export const WII_ALIVE_HOLD_MS = 3 * 60_000;
+/** A Wii game that reports itself does so every half minute. One lost sign may not end it. */
+export const WII_ALIVE_HOLD_MS = 90_000;
 
 export type WiiMode = {
 	/** What the game reports with, when it can. See wiiu/alive. */

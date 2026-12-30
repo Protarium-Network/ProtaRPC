@@ -33,7 +33,7 @@ runs, so the server keeps the status until it hears from the console again, for 
 ## Signs of life from Wii games
 
 `alive/alive.c` runs inside the Wii system software while a Wii game from the Wii U Menu is played, and tells the server every 30 seconds
-that the console is still on. When that stops, the server ends the status after 3 minutes. The plugin sends the ID it uses in the header
+that the console is still on. When that stops, the server ends the status after 1.5 to 2 minutes. The plugin sends the ID it uses in the header
 `X-ProtaRPC-Alive`.
 
 - The plugin puts it into a copy of the boot file on the RAM disk. Nothing on the console's storage changes, and it is gone after a restart.
