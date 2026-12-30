@@ -128,6 +128,10 @@ In Wii mode the plugin cannot run. RiftWii, USB Loader GX and WiiFlow report eve
 It works for players who signed in on both sites with the same Discord account. The game stays until the player is back in the
 Wii U Menu, until Protag says that it ended, or for at most 3 hours.
 
+Wii games from the Wii U Menu report every 30 seconds that the console is still on (see `wiiu/alive`). They cannot use https, so
+this goes to `http://<Protag>/wii?alive=<ID>`, and Protag passes it on to `/api/protag`. After the first sign the status ends 3 minutes
+after the last one. Without any sign it stays for at most 3 hours.
+
 ## Admin panel
 
 An internal website to choose how games and homebrew look on Discord:

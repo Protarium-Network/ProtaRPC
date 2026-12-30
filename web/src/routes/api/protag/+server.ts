@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db/index.ts';
 import { discordAccount, presenceSession } from '#lib/server/db/schema.ts';
-import { inOrder, publishActivity } from '#lib/server/presence.ts';
+import { inOrder, isAliveId, keepWiiGame, publishActivity } from '#lib/server/presence.ts';
 import { buildWiiActivity } from '#lib/server/utils/DiscordActivity.ts';
 import { endDiscordHeadlessSession } from '#lib/server/utils/DiscordAuth.ts';
 
@@ -21,14 +21,23 @@ const isPicture = (url: unknown): url is string =>
 
 /**
  * A Protag server tells here which Wii game a player starts or has finished. RiftWii and USB
- * loaders report games to Protag, and the plugin does not run in Wii mode.
+ * loaders report games to Protag, and the plugin does not run in Wii mode. It also passes on the
+ * signs of life of Wii games that were started from the Wii U Menu.
  */
 export const POST: RequestHandler = async ({ request }) => {
 	if (!secret) error(404, 'Not found');
 	if (!isProtag(request)) error(401, 'Authentication Required');
 
 	const body = await request.json().catch(() => null);
-	const { discordId, game, name, image, playing } = body ?? {};
+	const { alive, discordId, game, name, image, playing } = body ?? {};
+
+	// A Wii game from the Wii U Menu cannot use https, so its signs of life come through Protag.
+	if (alive !== undefined) {
+		if (!isAliveId(alive)) error(400, 'Bad ID');
+		await keepWiiGame(alive);
+		return new Response(null, { status: 204 });
+	}
+
 	if (
 		typeof discordId !== 'string' ||
 		typeof game !== 'string' ||
@@ -52,7 +61,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	await inOrder(account.id, async () => {
 		if (playing) {
 			const activity = buildWiiActivity(name.trim().slice(0, 128), isPicture(image) ? image : null);
-			await publishActivity(account.id, titleId, activity, true);
+			await publishActivity(account.id, titleId, activity, { aliveId: null });
 			return;
 		}
 

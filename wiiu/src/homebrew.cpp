@@ -114,7 +114,10 @@ namespace {
             }
             FSAInit();
             mClient = FSAAddClient(nullptr);
-            if (mClient <= 0 || Mocha_UnlockFSClientEx(mClient) != MOCHA_RESULT_SUCCESS) {
+            // Only open for a moment: what Mocha opens belongs to one app, and is not valid in the next.
+            const bool unlocked = mClient > 0 && Mocha_InitLibrary() == MOCHA_RESULT_SUCCESS && Mocha_UnlockFSClientEx(mClient) == MOCHA_RESULT_SUCCESS;
+            Mocha_DeInitLibrary();
+            if (!unlocked) {
                 return;
             }
             for (const char *storage : {"storage_usb01", "storage_mlc01"}) {
@@ -210,16 +213,14 @@ void initHomebrew() {
     sRpxLoaderReady = RPXLoader_InitLibrary() == RPX_LOADER_RESULT_SUCCESS;
     sWuhbUtilsReady = WUHBUtils_InitLibrary() == WUHB_UTILS_RESULT_SUCCESS;
     sMochaReady     = Mocha_InitLibrary() == MOCHA_RESULT_SUCCESS;
+    Mocha_DeInitLibrary();
     if (!sRpxLoaderReady || !sWuhbUtilsReady || !sMochaReady) {
         DEBUG_FUNCTION_LINE_ERR("Homebrew detection is limited: RPXLoader %d, WUHBUtils %d, Mocha %d", sRpxLoaderReady, sWuhbUtilsReady, sMochaReady);
     }
 }
 
 void deinitHomebrew() {
-    if (sMochaReady) {
-        Mocha_DeInitLibrary();
-        sMochaReady = false;
-    }
+    sMochaReady = false;
     if (sWuhbUtilsReady) {
         WUHBUtils_DeInitLibrary();
         sWuhbUtilsReady = false;

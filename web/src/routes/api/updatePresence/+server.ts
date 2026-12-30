@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { inOrder, isWiiMode, publishActivity } from '#lib/server/presence.ts';
+import { getWiiMode, inOrder, publishActivity, type WiiMode } from '#lib/server/presence.ts';
 import {
 	buildDiscordActivity,
 	buildHomeActivity,
@@ -24,13 +24,13 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 	const titleId = normaliseTitleId(body);
 
-	return inOrder(wiiU.account.id, () => showTitle(wiiU, titleId, isWiiMode(request)));
+	return inOrder(wiiU.account.id, () => showTitle(wiiU, titleId, getWiiMode(request)));
 };
 
 async function showTitle(
 	{ id: consoleId, account }: NonNullable<App.Locals['wiiU']>,
 	titleId: string,
-	wiiMode: boolean
+	wiiMode: WiiMode | null
 ) {
 	if (isSystemTitle(titleId)) {
 		forgetTitle(consoleId);

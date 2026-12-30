@@ -12,6 +12,9 @@ $(error "Set the address of your ProtaRPC server: make SERVER_URL=https://...")
 endif
 endif
 
+# The Protag server that passes on signs of life from Wii games. It has to take plain http.
+PROTAG_HOST ?= tag.protarium.online
+
 TOPDIR ?= $(CURDIR)
 
 include $(DEVKITPRO)/wups/share/wups_rules
@@ -38,12 +41,19 @@ CFLAGS	:=	-g -Wall -O2 -ffunction-sections \
 			$(MACHDEP)
 
 CFLAGS	+=	$(INCLUDE) -D__WIIU__ -D__WUT__ -D__WUPS__ \
-			-DPROTARPC_SERVER_URL='"$(patsubst %/,%,$(strip $(SERVER_URL)))"'
+			-DPROTARPC_SERVER_URL='"$(patsubst %/,%,$(strip $(SERVER_URL)))"' \
+			-DPROTAG_HOST='"$(strip $(PROTAG_HOST))"'
 
 CXXFLAGS	:= $(CFLAGS) -std=c++20
 
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-g $(ARCH) $(RPXSPECS) -Wl,-Map,$(notdir $*.map) $(WUPSSPECS)
+
+# For testing on a console: also says what the last Wii game reported
+ifeq ($(ALIVE_LOG),1)
+CFLAGS += -DALIVE_LOG
+CXXFLAGS += -DALIVE_LOG
+endif
 
 ifeq ($(DEBUG),1)
 CXXFLAGS += -DDEBUG -g
