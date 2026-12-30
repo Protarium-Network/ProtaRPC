@@ -9,3 +9,12 @@ void prepareWiiAlive(const std::string &secret);
 
 // The ID the game will use, or empty when it cannot report.
 std::string wiiAliveId();
+
+// For the plugin's menu: "Ready", or why not.
+std::string wiiAliveStatus();
+
+#ifdef ALIVE_LOG
+// Test builds only
+std::string wiiAliveLastGame();
+void showWiiAliveTest();
+#endif

@@ -280,6 +280,14 @@ void presenceLoop(uint32_t generation) {
             break;
         }
 
+#ifdef ALIVE_LOG
+        // Not right at the start: the Wii U Menu is still loading then.
+        static int testSeconds = 0;
+        if (testSeconds < 12 && ++testSeconds == 12) {
+            showWiiAliveTest();
+        }
+#endif
+
         if (++elapsed >= PRESENCE_INTERVAL_SECONDS) {
             elapsed = 0;
             sendPresenceNow();
@@ -455,6 +463,25 @@ void addCustomItem(WUPSConfigCategoryHandle catHandle, const char *displayName,
     }
 }
 
+std::string wiiStatusText() {
+    if (!sWiiAlive) {
+        return "Off";
+    }
+    return getDeviceToken().empty() ? "Link this console first" : wiiAliveStatus();
+}
+
+int32_t wiiStatusValueDisplay(void *, char *out, int32_t outSize) {
+    snprintf(out, static_cast<size_t>(outSize), "%s", wiiStatusText().c_str());
+    return 0;
+}
+
+#ifdef ALIVE_LOG
+int32_t wiiLastGameValueDisplay(void *, char *out, int32_t outSize) {
+    snprintf(out, static_cast<size_t>(outSize), "%s", wiiAliveLastGame().c_str());
+    return 0;
+}
+#endif
+
 void wiiAliveChanged(ConfigItemBoolean *, bool enabled) {
     // Used from the next start of the console: the running system keeps what it has.
     WUPSStorageAPI::Store(WII_ALIVE_STORAGE_KEY, enabled);
@@ -475,6 +502,10 @@ WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle ro
 
         auto wiiCat = WUPSConfigCategory::Create("Wii games on the Wii U Menu");
         wiiCat.add(WUPSConfigItemBoolean::Create(WII_ALIVE_STORAGE_KEY, "Notice when the console is turned off (restart after changing)", true, sWiiAlive, wiiAliveChanged));
+        addCustomItem(wiiCat.getHandle(), "Status", wiiStatusValueDisplay, nullptr, nullptr);
+#ifdef ALIVE_LOG
+        addCustomItem(wiiCat.getHandle(), "Last Wii game", wiiLastGameValueDisplay, nullptr, nullptr);
+#endif
         root.add(std::move(wiiCat));
     } catch (std::exception &e) {
         DEBUG_FUNCTION_LINE_ERR("Creating config menu failed: %s", e.what());

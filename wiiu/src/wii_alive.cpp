@@ -37,6 +37,7 @@ namespace {
     std::mutex sMutex;
     std::string sId;
     bool sReady = false;
+    const char *sStatus = "Not started";
     std::vector<uint8_t> sOurHeader; // of the file as we left it, with its SHA-1
 
     // Words of MCP (system 5.5.x). The entry of the table goes last, when everything it needs is there.
@@ -189,7 +190,7 @@ namespace {
             storage.unmount(SLC_MOUNT);
         }
         if (file.empty()) {
-            DEBUG_FUNCTION_LINE_ERR("The boot file of Wii games was not read");
+            sStatus = "The boot file was not read";
             return false;
         }
 
@@ -201,6 +202,7 @@ namespace {
 
         WiiUConsoleOTP otp;
         if (Mocha_ReadOTP(&otp) != MOCHA_RESULT_SUCCESS) {
+            sStatus = "No access to the console's key";
             return false;
         }
         const std::string host    = ALIVE_HOST;
@@ -210,8 +212,12 @@ namespace {
         if (result == BootFileResult::AlreadyDone) {
             return true;
         }
-        if (result != BootFileResult::Changed || !storage.hasRoom(RAM_MOUNT, before == Redirection::On ? 0 : ROOM)) {
-            DEBUG_FUNCTION_LINE_ERR("The boot file of Wii games is not known, or there is no room");
+        if (result != BootFileResult::Changed) {
+            sStatus = "Unknown version of the boot file";
+            return false;
+        }
+        if (!storage.hasRoom(RAM_MOUNT, before == Redirection::On ? 0 : ROOM)) {
+            sStatus = "No room on the RAM disk";
             return false;
         }
 
@@ -219,7 +225,12 @@ namespace {
         if (before == Redirection::On) {
             turnOff();
         }
-        if (!storage.write(RAM_FILE, file) || !turnOn()) {
+        sStatus = "The boot file was not written";
+        if (!storage.write(RAM_FILE, file)) {
+            return false;
+        }
+        sStatus = "The system was not changed";
+        if (!turnOn()) {
             return false;
         }
         sOurHeader.assign(file.begin(), file.begin() + HEADER_SIZE);
@@ -227,31 +238,26 @@ namespace {
     }
 
 #ifdef ALIVE_LOG
-    // Test builds only: what ../alive/alive.c wrote during the last Wii game goes to the SD card.
-    void saveLog(Storage &storage) {
-        static bool done = false;
-        if (done || !storage.mount("/dev/slccmpt01", "/vol/protarpc_cmpt")) {
+    std::string sLastGame = "not read yet";
+
+    // Test builds only: what ../alive/alive.c wrote during the last Wii game
+    void readLastGame(Storage &storage) {
+        if (!storage.mount("/dev/slccmpt01", "/vol/protarpc_cmpt")) {
+            sLastGame = "the Wii storage did not open";
             return;
         }
-        done            = true;
         const auto data = storage.read("/vol/protarpc_cmpt/tmp/protarpc.bin");
         storage.unmount("/vol/protarpc_cmpt");
-        char line[96] = "no Wii game has reported yet";
-        if (data.size() >= 12) {
-            uint32_t words[3];
-            memcpy(words, data.data(), sizeof(words));
-            snprintf(line, sizeof(line), "step %u of 9, result %d, try %u", static_cast<unsigned>(words[0]),
-                     static_cast<int>(words[1]), static_cast<unsigned>(words[2]));
+        if (data.size() < 12) {
+            sLastGame = "nothing reported yet";
+            return;
         }
-        if (FILE *file = fopen("fs:/vol/external01/wiiu/protarpc-wii.txt", "a")) {
-            fprintf(file, "%s; ready for the next game: %s\n", line, sReady ? "yes" : "NO");
-            fclose(file);
-        }
-        const std::string text = std::string("ProtaRPC test: ") + (sReady ? "ready" : "NOT READY") + ". Last Wii game: " + line;
-        // Long enough to read, and kept until it can be shown: at the start of the console it is not always possible yet.
-        NotificationModule_SetDefaultValue(NOTIFICATION_MODULE_NOTIFICATION_TYPE_INFO, NOTIFICATION_MODULE_DEFAULT_OPTION_KEEP_UNTIL_SHOWN, true);
-        NotificationModule_SetDefaultValue(NOTIFICATION_MODULE_NOTIFICATION_TYPE_INFO, NOTIFICATION_MODULE_DEFAULT_OPTION_DURATION_BEFORE_FADE_OUT, 20.0f);
-        NotificationModule_AddInfoNotification(text.c_str());
+        uint32_t words[3];
+        memcpy(words, data.data(), sizeof(words));
+        char line[64];
+        snprintf(line, sizeof(line), "step %u of 9, result %d, try %u", static_cast<unsigned>(words[0]),
+                 static_cast<int>(words[1]), static_cast<unsigned>(words[2]));
+        sLastGame = line;
     }
 #endif
 } // namespace
@@ -265,16 +271,23 @@ void prepareWiiAlive(const std::string &secret) {
     // Again at every start of an app: ProMote makes the file anew when its settings change.
     sReady                   = false;
     const Redirection before = getRedirection();
-    if (before == Redirection::Unknown) {
-        DEBUG_FUNCTION_LINE_ERR("Another system version, or changed by another plugin");
-    }
     Storage storage;
-    if (before != Redirection::Unknown && storage.mount("/dev/ramdisk01", RAM_MOUNT)) {
+    if (before == Redirection::Unknown) {
+        sStatus = "Unknown system, or changed by another plugin";
+    } else if (!storage.mount("/dev/ramdisk01", RAM_MOUNT)) {
+        sStatus = "The RAM disk did not open";
+    } else {
         sReady = changeBootFile(storage, before);
         storage.unmount(RAM_MOUNT);
+        if (sReady) {
+            sStatus = "Ready";
+        }
+    }
+    if (!sReady) {
+        DEBUG_FUNCTION_LINE_ERR("Wii games cannot report: %s", sStatus);
     }
 #ifdef ALIVE_LOG
-    saveLog(storage);
+    readLastGame(storage);
 #endif
 }
 
@@ -282,3 +295,27 @@ std::string wiiAliveId() {
     std::lock_guard<std::mutex> lock(sMutex);
     return sReady ? sId : "";
 }
+
+std::string wiiAliveStatus() {
+    std::lock_guard<std::mutex> lock(sMutex);
+    return sStatus;
+}
+
+#ifdef ALIVE_LOG
+std::string wiiAliveLastGame() {
+    std::lock_guard<std::mutex> lock(sMutex);
+    return sLastGame;
+}
+
+void showWiiAliveTest() {
+    const std::string text = "ProtaRPC test: " + wiiAliveStatus() + ". Last Wii game: " + wiiAliveLastGame();
+    if (FILE *file = fopen("fs:/vol/external01/wiiu/protarpc-wii.txt", "a")) {
+        fprintf(file, "%s\n", text.c_str());
+        fclose(file);
+    }
+    // Long enough to read, and kept until it can be shown.
+    NotificationModule_SetDefaultValue(NOTIFICATION_MODULE_NOTIFICATION_TYPE_INFO, NOTIFICATION_MODULE_DEFAULT_OPTION_KEEP_UNTIL_SHOWN, true);
+    NotificationModule_SetDefaultValue(NOTIFICATION_MODULE_NOTIFICATION_TYPE_INFO, NOTIFICATION_MODULE_DEFAULT_OPTION_DURATION_BEFORE_FADE_OUT, 20.0f);
+    NotificationModule_AddInfoNotification(text.c_str());
+}
+#endif
