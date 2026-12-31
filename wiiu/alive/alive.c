@@ -287,14 +287,15 @@ static int report(void)
 
 /* In the Wii Menu no game is played, so a status that is still there may end. A program that starts
  * another IOS has no title in there. Priiloader does that for the menu too, but only the menu uses
- * IOS80. */
+ * IOS80. The first IOS is the menu's as well, and its number is not known (0). */
 static int in_wii_menu(void)
 {
+    const int menu_ios = config.ios == 80 || !config.ios;
     const int es = os_open("/dev/es", 0);
     int found;
 
     if (es < 0)
-        return config.ios == 80;
+        return menu_ios;
     vectors[0].data = answer;
     vectors[0].size = 8;
     ((u32 *)answer)[0] = ((u32 *)answer)[1] = 0;
@@ -304,7 +305,7 @@ static int in_wii_menu(void)
     title = found < 0 ? (u32)found : ((u32 *)answer)[1];
 #endif
     if (found < 0 || (!((u32 *)answer)[0] && !((u32 *)answer)[1]))
-        return config.ios == 80;
+        return menu_ios;
     return ((u32 *)answer)[0] == 1 && ((u32 *)answer)[1] == 2;
 }
 
