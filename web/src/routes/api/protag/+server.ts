@@ -8,11 +8,15 @@ import {
 	WII_TITLE_PREFIX,
 	inOrder,
 	isAliveId,
+	keepWiiApp,
 	keepWiiGame,
 	publishActivity
 } from '#lib/server/presence.ts';
 import { buildWiiActivity } from '#lib/server/utils/DiscordActivity.ts';
 import { endDiscordHeadlessSession } from '#lib/server/utils/DiscordAuth.ts';
+import { applyCustomHomebrew } from '#lib/server/utils/homebrew.ts';
+import { findWiiApp, getWiiAppIcon, isWiiApp } from '#lib/server/utils/wiiApp.ts';
+import { getWiiIcon } from '#lib/server/utils/wiiIcon.ts';
 
 const secret = process.env.PROTAG_SECRET ?? '';
 if (secret && secret.length < 16) throw new Error('PROTAG_SECRET needs at least 16 characters');
@@ -25,6 +29,17 @@ const isProtag = (request: Request) =>
 const isPicture = (url: unknown): url is string =>
 	typeof url === 'string' && /^https:\/\/art\.gametdb\.com\/[\w./-]{1,100}$/.test(url);
 
+async function showWiiApp(alive: string, sent: string) {
+	const { key, app } = await findWiiApp(sent);
+
+	await keepWiiApp(alive, key, async () => {
+		// The admin panel can change these as well.
+		const { name, author, iconHash } = await applyCustomHomebrew({ ...app, iconHash: null });
+		const icon = iconHash ? `/api/homebrew/icons/${iconHash}.png` : await getWiiAppIcon(key, app);
+		return buildWiiActivity(name, icon, author);
+	});
+}
+
 /**
  * A Protag server tells here which Wii game a player starts or has finished. RiftWii and USB
  * loaders report games to Protag, and the plugin does not run in Wii mode. It also passes on the
@@ -35,12 +50,14 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (!isProtag(request)) error(401, 'Authentication Required');
 
 	const body = await request.json().catch(() => null);
-	const { alive, discordId, game, name, image, playing } = body ?? {};
+	const { alive, app, discordId, game, name, image, playing } = body ?? {};
 
 	// A Wii game cannot use https, so its signs of life come through Protag.
 	if (alive !== undefined) {
 		if (!isAliveId(alive)) error(400, 'Bad ID');
-		await keepWiiGame(alive);
+		if (app === undefined) await keepWiiGame(alive);
+		else if (isWiiApp(app)) await showWiiApp(alive, app);
+		else error(400, 'Bad app');
 		return new Response(null, { status: 204 });
 	}
 
@@ -66,7 +83,9 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	await inOrder(account.id, async () => {
 		if (playing) {
-			const activity = buildWiiActivity(name.trim().slice(0, 128), isPicture(image) ? image : null);
+			const disc = isPicture(image) ? image : null;
+			const icon = await getWiiIcon(game, name, disc);
+			const activity = buildWiiActivity(name.trim().slice(0, 128), icon ?? disc);
 			await publishActivity(account.id, titleId, activity, { aliveId: null });
 			return;
 		}

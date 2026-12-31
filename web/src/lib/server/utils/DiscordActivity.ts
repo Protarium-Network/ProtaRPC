@@ -42,10 +42,15 @@ export function buildHomebrewActivity({ name, author, iconHash }: Homebrew): Dis
 	return buildActivity(name, image, author);
 }
 
-export function buildWiiActivity(name: string, imageUrl: string | null): DiscordActivity {
-	const activity = buildActivity(name, '/homebrew.png');
+/** `image` is a path on this server, or the address of a picture at GameTDB. */
+export function buildWiiActivity(
+	name: string,
+	image: string | null,
+	publisher?: string | null
+): DiscordActivity {
+	const activity = buildActivity(name, image?.startsWith('/') ? image : '/homebrew.png', publisher);
 	activity.details = 'Playing on Wii';
-	if (imageUrl) activity.assets!.large_image = imageUrl;
+	if (image?.startsWith('https:')) activity.assets!.large_image = image;
 	return activity;
 }
 

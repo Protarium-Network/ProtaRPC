@@ -125,6 +125,11 @@ In Wii mode the plugin cannot run. RiftWii, USB Loader GX and WiiFlow report eve
 2. Set `PROTARPC_URL` of Protag to this server.
 3. Run `docker compose up -d` for both.
 
+The icon of a game comes from [SteamGridDB](https://www.steamgriddb.com) when `STEAMGRIDDB_API_KEY` is in `.env`. Otherwise, or
+when there is no square picture for it, the server makes one of the cover from [libretro](https://thumbnails.libretro.com) or
+GameTDB. It does so once and keeps it with the other icons. Without a cover Discord shows the disc.
+`node scripts/wii-covers.mjs` updates the list of covers.
+
 It works for players who signed in on both sites with the same Discord account. The game stays until the player is back in the
 Wii U Menu, until Protag says that it ended, or for at most 3 hours.
 
@@ -132,6 +137,11 @@ Wii games from the Wii U Menu report every 30 seconds that the console is still 
 this goes to `http://<Protag>/wii?alive=<ID>`, and Protag passes it on to `/api/protag`. After the first sign the status ends 1.5 to
 2 minutes after the last one. This also works for games that RiftWii or a USB loader starts on a Wii U with
 the plugin: the console tells its ID before it goes into Wii mode. Without any sign it stays for at most 3 hours.
+
+Homebrew apps and the Wii Menu can add what they are: `&app=usbloader_gx` (the folder of the app), `&app=@00000002` (the title ID of
+a channel) or `&app=?` (unknown homebrew). Discord then shows that app, until 1.5 to 2 minutes after its last sign. Names come from
+the [Open Shop Channel](https://oscwii.org) (`node scripts/wii-apps.mjs` updates that list) and icons from `static`, SteamGridDB or
+the logo of the app. The admin panel can change both.
 
 ## Admin panel
 
