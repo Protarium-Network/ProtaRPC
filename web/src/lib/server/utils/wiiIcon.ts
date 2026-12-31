@@ -103,7 +103,7 @@ export async function download(url: string, signal: AbortSignal): Promise<Uint8A
 }
 
 /** Some pictures have round corners, and then they do not fill the square. */
-export async function fillsSquare(picture: Uint8Array): Promise<boolean> {
+async function fillsSquare(picture: Uint8Array): Promise<boolean> {
 	const { data, info } = await sharp(picture, { limitInputPixels: MAX_PIXELS })
 		.resize(64, 64, { fit: 'cover' })
 		.ensureAlpha()

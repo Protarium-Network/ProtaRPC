@@ -10,6 +10,8 @@ typedef unsigned char u8;
 #define SECOND 1000000
 #define FIRST_WAIT (20 * SECOND) /* let the game start first */
 #define INTERVAL (30 * SECOND)
+#define LOOK (2 * SECOND)   /* between looks whether another app runs */
+#define RETRY (3 * SECOND)  /* when the network was not ready for an app */
 
 /* Filled in by src/wii_alive.cpp */
 struct config {
@@ -29,6 +31,7 @@ int os_queue_receive(int queue, u32 *message, int flags);
 int os_open(const char *path, int mode);
 int os_close(int fd);
 int os_ioctl(int fd, u32 command, const void *in, u32 in_size, void *out, u32 out_size);
+void os_sync_before_read(const void *data, u32 size);
 int os_ioctlv(int fd, u32 command, u32 in_count, u32 out_count, void *vectors);
 #ifdef ALIVE_LOG
 int os_write(int fd, const void *data, u32 size);
@@ -48,6 +51,8 @@ SHARED struct {
 
 static int queue, kd = -1, net = -1, online;
 static u32 tenths; /* of a second, since the start */
+static u32 title; /* the lower half of the ID */
+static u8 app[41]; /* the folder of the program, @ and a title, ? when not known, or empty */
 
 static void wait_for(int us)
 {
@@ -84,7 +89,6 @@ static char log_path[] = "/shared2/sys/protarpc.bin"; /* .0 to .f in Wii mode, f
 #define BUSY 0x7FFFFFFF
 SHARED u8 log_attributes[0x4C];
 SHARED u32 log_words[16];
-static u32 title;
 /* What the network services answered: kd (since when, error, start), ip (since when, error, start),
  * how often kd was busy, the state of the connection */
 static int seen[8];
@@ -114,6 +118,9 @@ static void log_step(int step, int outcome)
         log_words[2] = log_writes;
         for (u32 i = 0; i < 8; i++)
             log_words[3 + i] = seen[i];
+        if (config.mode == MODE_LOADER)
+            for (u32 i = 0; i < 12; i++)
+                ((u8 *)(log_words + 8))[i] = app[i];
         log_words[11] = tenths / 10;
         log_words[12] = config.ios;
         log_words[13] = config.count;
@@ -218,6 +225,131 @@ static int start_network(int hurry)
     return STEP_ADDRESS;
 }
 
+/* Which homebrew runs. Nothing in the system knows this, but it is in the memory of the program:
+ * - Its interrupt code is at 0x500. Games have Nintendo's there, which always starts the same.
+ * - The code of libogc goes on in the program itself, so an address in it tells where that is. An
+ *   older program can still be in memory next to it.
+ * - Every homebrew program starts with "_arg" and the path it was started from. */
+#define MEM1_END 0x01800000
+#define MEM2_START 0x10000000
+#define MEM2_END 0x13400000
+#define PHYSICAL(address) ((address) & 0x3FFFFFFF)
+#define ARG 0x5F617267 /* "_arg" */
+
+static u32 word(u32 address)
+{
+    __asm__("" : "+r"(address)); /* low addresses are real here */
+    return *(volatile u32 *)address;
+}
+
+static u32 program_code(void)
+{
+    u32 at, address;
+
+    os_sync_before_read((void *)0x500, 0x100);
+    if (word(0x500) == 0x7C9043A6 && word(0x504) == 0x808000C0)
+        return 0; /* a game */
+    for (at = 0x500; at < 0x5FC; at += 4) {
+        const u32 high = word(at), low = word(at + 4), reg = high >> 21 & 31;
+
+        /* lis reg, high; ori reg, reg, low */
+        if (high >> 26 == 15 && !(high >> 16 & 31) && low >> 16 == (24 << 10 | reg << 5 | reg)) {
+            address = PHYSICAL(high << 16 | (low & 0xFFFF));
+            if (address > 0x3000 && address < MEM1_END)
+                return address;
+        }
+    }
+    return 0;
+}
+
+static int is_plain(u32 c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.';
+}
+
+static int is_apps(const volatile u8 *from)
+{
+    return (from[0] | 32) == 'a' && (from[1] | 32) == 'p' && (from[2] | 32) == 'p' && (from[3] | 32) == 's';
+}
+
+/* sd:/apps/usbloader_gx/boot.dol is usbloader_gx. That loader cuts /boot.dol off when it starts, so
+ * the folder is the one after apps, and only without apps the last one. A path without a device is in
+ * the memory of the console, as with the installed file of Priiloader, and says nothing */
+static int read_folder(u32 path)
+{
+    u32 n, i, start = 0, end = 0, apps = 0;
+    const volatile u8 *from = (const volatile u8 *)path;
+
+    if ((path < 0x3000 || path > MEM1_END - 256) && (path < MEM2_START || path > MEM2_END - 256))
+        return 0;
+    os_sync_before_read((void *)(path & ~31), 288);
+    if (from[0] == '/' || ((from[0] | 32) == 'n' && (from[1] | 32) == 'a'))
+        return 0;
+    for (n = 0; n < 255 && from[n]; n++) {
+        if (from[n] < ' ')
+            return 0;
+        if (from[n] == '/' && !apps) {
+            start = end;
+            end = n;
+            if (start && end - start == 5 && is_apps(from + start + 1))
+                apps = end;
+        }
+    }
+    if (n < 255 && apps) {
+        start = apps;
+        for (end = start + 1; end < n && from[end] != '/'; end++)
+            ;
+        /* sd:/apps/boot.dol has no folder */
+        if (end == n && end - start > 4 && from[end - 4] == '.')
+            return 0;
+    }
+    if (n == 255 || !start || end - start < 2)
+        return 0;
+    for (i = 0; i < sizeof(app) - 1 && start + 1 + i < end; i++)
+        app[i] = is_plain(from[start + 1 + i]) ? from[start + 1 + i] : '_';
+    app[i] = 0;
+    return 1;
+}
+
+static int in_wii_menu(void);
+
+static void find_app(void)
+{
+    static u32 searched; /* nothing was found for this code: that is a lot of memory to look through again */
+    const int menu = in_wii_menu(); /* also finds the title */
+    const u32 code = program_code();
+    u32 at = code;
+    int i;
+
+    app[0] = 0;
+    if (!at && !menu)
+        return;
+    const u32 last = at > 0x803000 ? at - 0x800000 : 0x3000;
+    for (at = code == searched ? 0 : at & ~31; at && at >= last; at -= 32) {
+        /* A jump over it, and then the magic word, twice when there is a path */
+        if (word(at + 4) == ARG && word(at) >> 26 == 18) {
+            os_sync_before_read((void *)at, 32);
+            if (word(at + 8) == ARG && read_folder(PHYSICAL(word(at + 12))))
+                return;
+            break;
+        }
+    }
+    if (at < last)
+        searched = code;
+    /* The Homebrew Channel, for example, has no path */
+    if (menu) /* the Wii Menu itself, or something that Priiloader started in its place */
+        title = code ? 0 : 2;
+    if (title) {
+        app[0] = '@';
+        for (i = 0; i < 8; i++)
+            app[1 + i] = "0123456789abcdef"[title >> (28 - 4 * i) & 15];
+        app[9] = 0;
+    } else {
+        app[0] = '?';
+        app[1] = 0;
+    }
+}
+
 /* The answer holds pointers into the memory of another module: its name is always at 0x10 */
 static u32 look_up(void)
 {
@@ -236,6 +368,20 @@ static u32 look_up(void)
     if (entry < base || entry > base + sizeof(answer) - 4 || (entry & 3))
         return 0;
     return *(u32 *)entry;
+}
+
+/* The request, with the program behind the ID when there is one */
+static u32 make_request(void)
+{
+    const u32 id_end = sizeof("GET /wii?alive=") - 1 + 32;
+    u32 n = copy(text, config.request, sizeof(text) - sizeof(app) - 5);
+
+    if (!app[0] || n < id_end || text[id_end] != ' ')
+        return n;
+    n = id_end;
+    n += copy(text + n, "&app=", 6);
+    n += copy(text + n, (const char *)app, sizeof(app));
+    return n + copy(text + n, config.request + id_end, sizeof(text) - n);
 }
 
 static int report(void)
@@ -267,7 +413,7 @@ static int report(void)
     if (result >= 0) {
         trying(STEP_SEND);
         vectors[0].data = text;
-        vectors[0].size = copy(text, config.request, sizeof(text));
+        vectors[0].size = make_request();
         for (i = 0; i < 10; i++)
             params[i] = 0;
         params[0] = sock;
@@ -285,7 +431,7 @@ static int report(void)
     return step;
 }
 
-/* In the Wii Menu no game is played, so a status that is still there may end. A program that starts
+/* The Wii Menu is shown as well, and that ends the status of a game. A program that starts
  * another IOS has no title in there. Priiloader does that for the menu too, but only the menu uses
  * IOS80. The first IOS is the menu's as well, and its number is not known (0). */
 static int in_wii_menu(void)
@@ -294,6 +440,7 @@ static int in_wii_menu(void)
     const int es = os_open("/dev/es", 0);
     int found;
 
+    title = 0;
     if (es < 0)
         return menu_ios;
     vectors[0].data = answer;
@@ -301,12 +448,59 @@ static int in_wii_menu(void)
     ((u32 *)answer)[0] = ((u32 *)answer)[1] = 0;
     found = os_ioctlv(es, 0x20, 0, 1, vectors); /* the title that runs */
     os_close(es);
-#ifdef ALIVE_LOG
-    title = found < 0 ? (u32)found : ((u32 *)answer)[1];
-#endif
+    title = found < 0 ? 0 : ((u32 *)answer)[1];
     if (found < 0 || (!((u32 *)answer)[0] && !((u32 *)answer)[1]))
         return menu_ios;
     return ((u32 *)answer)[0] == 1 && ((u32 *)answer)[1] == 2;
+}
+
+/* A named app or the Wii Menu, not a game or something unknown */
+static int is_named(void)
+{
+    return app[0] && app[0] != '?';
+}
+
+/* Apps and the Wii Menu can be shown soon, as they do not mind the network. A game has the time to
+ * start, and so has what is unknown: that is often a program that only runs for a moment. What was
+ * in memory before can still be there, so an app has to be there two times in a row */
+static void wait_for_app(void)
+{
+    u8 before[sizeof(app)];
+    u32 i, same;
+
+    before[0] = 0;
+    wait_for(LOOK);
+    while (tenths < FIRST_WAIT / (SECOND / 10)) {
+        find_app();
+        same = is_named();
+        for (i = 0; i < sizeof(app); i++) {
+            if (before[i] != app[i])
+                same = 0;
+            before[i] = app[i];
+            if (!app[i])
+                break;
+        }
+        if (same)
+            return;
+        wait_for(SECOND);
+    }
+}
+
+/* Until the next sign, which comes sooner when another app starts */
+static void wait_for_change(void)
+{
+    const u32 end = tenths + INTERVAL / (SECOND / 10), code = program_code();
+    u32 now;
+
+    while (tenths < end) {
+        wait_for(LOOK);
+        now = program_code();
+        if (now && now != code) {
+            wait_for(LOOK);
+            if (program_code() == now)
+                return;
+        }
+    }
 }
 
 int main(void)
@@ -328,11 +522,20 @@ int main(void)
         log_step(0, 0); /* it runs */
     }
 #endif
-    wait_for(hurry ? SECOND : FIRST_WAIT);
+    if (config.mode == MODE_LOADER)
+        wait_for_app();
+    else
+        wait_for(hurry ? SECOND : FIRST_WAIT);
     for (;;) {
-        if (config.mode == MODE_LOADER && in_wii_menu()) {
-            wait_for(INTERVAL);
-            continue;
+        if (config.mode == MODE_LOADER) {
+#ifdef ALIVE_LOG
+            const u32 before = app[0] << 16 | app[1] << 8 | app[2];
+            find_app();
+            if (log_writes && before != (u32)(app[0] << 16 | app[1] << 8 | app[2]))
+                log_writes = 1;
+#else
+            find_app();
+#endif
         }
         int step = online ? 0 : start_network(hurry);
 
@@ -348,6 +551,11 @@ int main(void)
                 net = -1;
             }
         }
-        wait_for(hurry && step != STEP_DONE && tenths < 600 ? SECOND : INTERVAL);
+        if (step != STEP_DONE && tenths < 600 && (hurry || (config.mode == MODE_LOADER && is_named())))
+            wait_for(hurry ? SECOND : RETRY);
+        else if (config.mode == MODE_LOADER)
+            wait_for_change();
+        else
+            wait_for(INTERVAL);
     }
 }

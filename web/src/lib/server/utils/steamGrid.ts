@@ -19,7 +19,6 @@ interface Game {
 }
 
 interface Grid {
-	id: number;
 	url: string;
 	width: number;
 	height: number;
@@ -79,23 +78,6 @@ async function ask<T>(path: string, signal: AbortSignal): Promise<T[]> {
 	if (!response.ok) throw new Error(`SteamGridDB answered ${response.status}`);
 	const { data } = await response.json();
 	return Array.isArray(data) ? data : [];
-}
-
-/** Square pictures of a program that is known by its number there. Many only have an icon. */
-export async function findPictures(
-	id: number,
-	best: number | undefined,
-	signal: AbortSignal
-): Promise<string[]> {
-	if (!hasSteamGrid) return [];
-	const grids = chooseGrids(await ask<Grid>(`/grids/game/${id}?${FILTER}`, signal));
-	const icons = chooseGrids(
-		await ask<Grid>(`/icons/game/${id}?types=static&nsfw=false&humor=false`, signal)
-	).filter(({ width, url }) => width >= 256 && !url.endsWith('.ico'));
-	return [...grids, ...icons]
-		.sort((a, b) => Number(b.id === best) - Number(a.id === best))
-		.slice(0, MAX_CHOICES)
-		.map(({ url }) => url);
 }
 
 /** The addresses of some square pictures of a game, the best one first. */

@@ -1,15 +1,10 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
-import { findPictures } from './steamGrid';
-import { ICON_SIZE, MAX_PIXELS, TIMEOUT_MS, download, fillsSquare, getOrMake } from './wiiIcon';
+import { ICON_SIZE, MAX_PIXELS, TIMEOUT_MS, download, getOrMake } from './wiiIcon';
 
 interface App {
 	name: string;
 	author: string | null;
-	/** Its number at SteamGridDB, when somebody made a square for it there. */
-	steamGrid?: number;
-	/** The number of the square that looks best. */
-	picture?: number;
 	logo?: string;
 	/** A square in the static folder. */
 	icon?: string;
@@ -18,7 +13,7 @@ interface App {
 const OPEN_SHOP = 'https://hbb1.oscwii.org/api/contents';
 
 const APPS: Record<string, App> = {
-	wii_menu: { name: 'Wii Menu', author: 'Nintendo', steamGrid: 5367239, picture: 534047 },
+	wii_menu: { name: 'Wii Menu', author: 'Nintendo', icon: '/wii-menu.png' },
 	homebrew_channel: {
 		name: 'Homebrew Channel',
 		author: 'Team Twiizers',
@@ -31,7 +26,7 @@ const APPS: Record<string, App> = {
 	},
 	riftwii: { name: 'RiftWii', author: 'KakarottoCake', icon: '/riftwii.png' },
 	wiiflow: { name: 'WiiFlow', author: 'Fledge68', icon: '/wiiflow.png' },
-	retroarch: { name: 'RetroArch', author: 'Libretro', steamGrid: 5245768 }
+	retroarch: { name: 'RetroArch', author: 'Libretro', icon: '/retroarch.png' }
 };
 
 /** Other folders of the same app, and the title IDs of channels. */
@@ -123,25 +118,16 @@ export async function logoToIcon(logo: Uint8Array): Promise<Buffer> {
 		.toBuffer();
 }
 
-async function makeIcon({ steamGrid, picture: best, logo }: App): Promise<Buffer | null> {
-	const signal = AbortSignal.timeout(TIMEOUT_MS);
-	for (const url of steamGrid ? await findPictures(steamGrid, best, signal) : []) {
-		const picture = await download(url, signal);
-		if (!picture || !(await fillsSquare(picture))) continue;
-		return sharp(picture, { limitInputPixels: MAX_PIXELS })
-			.resize(ICON_SIZE, ICON_SIZE, { fit: 'cover' })
-			.flatten()
-			.png()
-			.toBuffer();
-	}
-	const picture = logo && (await download(logo, signal));
-	return picture ? logoToIcon(picture) : null;
+async function makeIcon(logo: string): Promise<Buffer | null> {
+	const picture = await download(logo, AbortSignal.timeout(TIMEOUT_MS));
+	return picture && logoToIcon(picture);
 }
 
 /** The path of the icon, or null when there is none. */
 export async function getWiiAppIcon(key: string, app: App): Promise<string | null> {
 	if (app.icon) return app.icon;
-	if (!app.steamGrid && !app.logo) return null;
+	const { logo } = app;
+	if (!logo) return null;
 	const icon = `a${createHash('sha256').update(key).digest('hex').slice(0, 16)}`;
-	return getOrMake(icon, () => makeIcon(app));
+	return getOrMake(icon, () => makeIcon(logo));
 }
