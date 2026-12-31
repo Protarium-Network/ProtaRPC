@@ -2,6 +2,7 @@
 #include "homebrew.h"
 #include "utils/logger.h"
 #include "wii_alive.h"
+#include <coreinit/memdefaultheap.h>
 #include <coreinit/thread.h>
 #include <coreinit/title.h>
 #include <coreinit/time.h>
@@ -15,6 +16,7 @@
 #include <curl/curl.h>
 
 #include <cstdio>
+#include <cstring>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -224,6 +226,31 @@ uint64_t frontTitle() {
     }
 }
 
+/**
+    In the background only core 2 goes on: a thread that is anywhere else stands still until the app is back.
+    A std::thread may run on every core and cannot be moved afterwards, so this one starts there.
+**/
+bool startOnBackgroundCore(OSThreadEntryPointFn entry, int argument) {
+    constexpr uint32_t STACK_SIZE = 128 * 1024;
+
+    auto *thread = static_cast<OSThread *>(MEMAllocFromDefaultHeapEx(sizeof(OSThread) + STACK_SIZE, 16));
+    if (!thread) {
+        return false;
+    }
+    memset(thread, 0, sizeof(*thread));
+
+    if (!OSCreateThread(thread, entry, argument, nullptr, reinterpret_cast<uint8_t *>(thread) + sizeof(OSThread) + STACK_SIZE,
+                        STACK_SIZE, 16, OS_THREAD_ATTRIB_AFFINITY_CPU2 | OS_THREAD_ATTRIB_DETACHED)) {
+        MEMFreeToDefaultHeap(thread);
+        return false;
+    }
+    OSSetThreadDeallocator(thread, [](OSThread *ended, void *) { MEMFreeToDefaultHeap(ended); });
+    // The same as for a std::thread: a game on this core gets its turn every millisecond.
+    OSSetThreadRunQuantum(thread, 1000);
+    OSResumeThread(thread);
+    return true;
+}
+
 constexpr int MAX_ICON_ATTEMPTS = 3;
 
 void uploadIcon(const std::string &token) {
@@ -296,7 +323,7 @@ void sendPresence(std::string token) {
     }
 
     const uint64_t front = sApp.isWii ? 0 : frontTitle();
-    const long status    = front != 0 ? sendFrontTitle(token, front, 10L) : sApp.isHomebrew ? sendHomebrew(token) : sendTitle(token, OSGetTitleID());
+    const long status    = front != 0 ? sendFrontTitle(token, front, 25L) : sApp.isHomebrew ? sendHomebrew(token) : sendTitle(token, OSGetTitleID());
     DEBUG_FUNCTION_LINE_INFO("Presence update finished, status %ld", status);
     if (status == 401) {
         handleUnauthorized();
@@ -314,7 +341,13 @@ void sendPresenceNow() {
         return;
     }
 
-    std::thread(sendPresence, token).detach();
+    const auto send = [](int, void *) {
+        sendPresence(getDeviceToken());
+        return 0;
+    };
+    if (!sInBackground || !startOnBackgroundCore(send, 0)) {
+        std::thread(sendPresence, token).detach();
+    }
 }
 
 void presenceLoop(uint32_t generation) {
@@ -340,11 +373,18 @@ void presenceLoop(uint32_t generation) {
         if (const uint64_t now = frontTitle(); now != front) {
             front   = now;
             elapsed = PRESENCE_INTERVAL_SECONDS;
+            if (front != 0) {
+                // One that was busy when the app went to the background may stand still.
+                requestInFlight = false;
+            }
         }
 
         if (++elapsed >= PRESENCE_INTERVAL_SECONDS) {
             elapsed = 0;
-            sendPresenceNow();
+            // With only the HOME Menu on top there is nothing to show.
+            if (!sInBackground || front != 0) {
+                sendPresenceNow();
+            }
         }
     }
 }
@@ -355,7 +395,13 @@ void startPresenceLoop() {
     sPresenceLoopRunning = true;
 
     DEBUG_FUNCTION_LINE_INFO("Presence loop started (generation %u)", generation);
-    std::thread(presenceLoop, generation).detach();
+    const auto loop = [](int argument, void *) {
+        presenceLoop(static_cast<uint32_t>(argument));
+        return 0;
+    };
+    if (!startOnBackgroundCore(loop, static_cast<int>(generation))) {
+        std::thread(presenceLoop, generation).detach();
+    }
 }
 
 // end presence
