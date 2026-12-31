@@ -262,9 +262,9 @@ namespace {
             sLastGame = "nothing reported yet";
             return;
         }
-        uint32_t words[3];
-        memcpy(words, data.data(), sizeof(words));
-        char line[80];
+        uint32_t words[10] = {};
+        memcpy(words, data.data(), std::min(sizeof(words), data.size()));
+        char line[160];
         if (words[0] == 0) {
             snprintf(line, sizeof(line), "started, but no step yet (%u)", static_cast<unsigned>(words[2]));
         } else if (words[1] == 0x7FFFFFFF) {
@@ -274,6 +274,12 @@ namespace {
                      static_cast<int>(words[1]), static_cast<unsigned>(words[2]));
         }
         sLastGame = line;
+        if (data.size() >= sizeof(words)) {
+            snprintf(line, sizeof(line), " kd %d/%d/%d ip %d/%d/%d t%u", static_cast<int>(words[3]), static_cast<int>(words[4]),
+                     static_cast<int>(words[5]), static_cast<int>(words[6]), static_cast<int>(words[7]), static_cast<int>(words[8]),
+                     static_cast<unsigned>(words[9]));
+            sLastGame += line;
+        }
     }
 #endif
 } // namespace

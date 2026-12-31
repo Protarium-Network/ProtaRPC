@@ -16,8 +16,9 @@ struct config {
     char magic[8];
     char host[56];
     char request[192];
+    u32 gamecube; /* insert.c sets it for Nintendont */
 };
-volatile struct config config __attribute__((aligned(32), section(".data.config"))) = {{'P', 'R', 'P', 'C', 'A', 'L', 'I', 'V'}, "", ""};
+volatile struct config config __attribute__((aligned(32), section(".data.config"))) = {{'P', 'R', 'P', 'C', 'A', 'L', 'I', 'V'}, "", "", 0};
 
 int os_timer_create(int first, int repeat, int queue, int message);
 int os_timer_destroy(int timer);
@@ -44,6 +45,7 @@ SHARED struct {
 } vectors[4];
 
 static int queue, net = -1;
+static u32 seconds;
 
 static void wait_for(int us)
 {
@@ -52,6 +54,7 @@ static void wait_for(int us)
 
     os_queue_receive(queue, &message, 0);
     os_timer_destroy(timer);
+    seconds += (u32)us / SECOND;
 }
 
 static u32 copy(u8 *to, const volatile char *from, u32 room)
@@ -78,14 +81,17 @@ static int result; /* of the step that failed */
 #define LOG_PATH "/shared2/sys/protarpc.bin"
 #define BUSY 0x7FFFFFFF
 SHARED u8 log_attributes[0x4C];
-SHARED u32 log_words[8];
+SHARED u32 log_words[16];
+/* What the network services answered: kd (since when, error, start), ip (since when, error, start) */
+static int seen[6];
+#define see(what, value) (seen[what] = (value))
 static int log_writes;
 
 static void log_step(int step, int outcome)
 {
     int fd;
 
-    if (log_writes >= 60)
+    if (log_writes >= (step == STEP_DONE ? 1000 : outcome == BUSY ? 30 : 100))
         return;
     if (!log_writes) {
         fd = os_open("/dev/fs", 0);
@@ -102,17 +108,21 @@ static void log_step(int step, int outcome)
         log_words[0] = step;
         log_words[1] = outcome;
         log_words[2] = log_writes;
-        os_sync_after_write(log_words, 32);
-        os_write(fd, log_words, 12);
+        for (u32 i = 0; i < 6; i++)
+            log_words[3 + i] = seen[i];
+        log_words[9] = seconds;
+        os_sync_after_write(log_words, 64);
+        os_write(fd, log_words, 40);
         os_close(fd);
     }
     if (step == STEP_DONE)
-        log_writes = 60;
+        log_writes = 1000;
 }
 #define trying(step) log_step(step, BUSY)
 #else
 #define log_step(step, outcome) (void)(step)
 #define trying(step) (void)0
+#define see(what, value) (void)(value)
 #endif
 
 static int start_network(void)
@@ -121,23 +131,30 @@ static int start_network(void)
 
     trying(STEP_KD);
     kd = os_open("/dev/net/kd/request", 0);
-
     if (kd >= 0) {
+        see(0, seconds);
         /* "Already started" is fine too */
         result = os_ioctl(kd, 6, 0, 0, answer, 0x20);
+        see(2, result);
         os_close(kd);
     } else {
+        /* Go on without it: the network may be there already */
         result = kd;
-        return STEP_KD;
+        see(1, kd);
     }
     trying(STEP_OPEN);
     net = os_open("/dev/net/ip/top", 0);
     if (net < 0) {
+        see(4, net);
+        if (kd < 0)
+            return STEP_KD;
         result = net;
         return STEP_OPEN;
     }
+    see(3, seconds);
     trying(STEP_STARTUP);
     result = os_ioctl(net, SO_STARTUP, 0, 0, 0, 0);
+    see(5, result);
     trying(STEP_ADDRESS);
     for (tries = 0; tries < 15; tries++) {
         if (os_ioctl(net, SO_GETHOSTID, 0, 0, 0, 0))
@@ -216,14 +233,20 @@ static int report(void)
 
 int main(void)
 {
+    /* Nintendont takes over the system software soon after its start, and services that are not
+     * ready by then stay that way. So with a GameCube game this has to be quick. */
+    const int hurry = config.gamecube;
+
     queue = os_queue_create(queue_buffer, 8);
     if (queue < 0)
         return 0;
 #ifdef ALIVE_LOG
-    wait_for(5 * SECOND);
-    log_step(0, 0); /* it runs */
+    if (!hurry) {
+        wait_for(5 * SECOND);
+        log_step(0, 0); /* it runs */
+    }
 #endif
-    wait_for(FIRST_WAIT);
+    wait_for(hurry ? SECOND : FIRST_WAIT);
     for (;;) {
         int step = net < 0 ? start_network() : 0;
 
@@ -235,6 +258,6 @@ int main(void)
             os_close(net);
             net = -1;
         }
-        wait_for(INTERVAL);
+        wait_for(hurry && step != STEP_DONE && seconds < 60 ? SECOND : INTERVAL);
     }
 }

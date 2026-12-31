@@ -19,6 +19,7 @@ typedef unsigned char u8;
 #define ROOM 0x8000u /* taken off the end of the pool */
 #define AGAIN_ROOM 0x5000u
 #define LIMIT 0x00200000u
+#define GAMECUBE_AT 0x100u /* in the struct config of alive.c, where its data begins */
 
 /* As build.sh packs it */
 struct payload {
@@ -60,13 +61,22 @@ static u32 *pool_mapping(u32 *elf, const struct ph *ph, u32 n, u32 size, u32 *at
     return found;
 }
 
+/* The change to ES that Nintendont needs, as nfs2iso2nfs makes it */
+static int for_nintendont(const u32 *at, u32 size)
+{
+    for (; size >= 12; size -= 4, at++)
+        if (at[0] == 0x49014788 && at[1] == 0x46C0E001 && at[2] == 0x12FFFE00)
+            return 1;
+    return 0;
+}
+
 /* again: the piece of insert.S, up to again_end */
 void add_alive(u32 *image, const struct payload *all, const u32 *again, const u32 *again_end)
 {
     const struct payload *p = all;
     struct ph *ph, *kern = 0, *backup = 0;
     u32 *elf, *pool, *mapping, *note, *to;
-    u32 i, k, m, n, size, list, end, len, at, last, rest, data_at, modules = 0, mapping_at = 0;
+    u32 i, k, m, n, size, list, end, len, at, last, rest, data_at, modules = 0, mapping_at = 0, gamecube;
 
     if (image[0] != 0x10 || image[1] > 0x1000 || (image[1] & 3) || image[2] > LIMIT)
         return;
@@ -129,10 +139,12 @@ void add_alive(u32 *image, const struct payload *all, const u32 *again, const u3
     if (0x10 + image[1] + last + rest > LIMIT || rest > ROOM - AGAIN_ROOM)
         return;
 
+    gamecube = for_nintendont(elf, image[2] & ~3u);
     /* From here on it is done. alive.c first */
     to = elf + at / 4;
     for (i = 0; i < (p->text_len + p->data_len) / 4; i++)
         to[i] = p->body[i];
+    to[(p->text_len + GAMECUBE_AT) / 4] = gamecube;
     /* The new list of modules, with ours right before OH1 */
     list = end + 32 * (n + 3);
     to = elf + list / 4;
