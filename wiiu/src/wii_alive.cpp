@@ -338,7 +338,9 @@ namespace {
                 snprintf(line, sizeof(line), "%u:%u=%u(%d)", static_cast<unsigned>(words[13]), static_cast<unsigned>(words[12]),
                          static_cast<unsigned>(words[0]), static_cast<int>(words[1]));
             }
-            list.emplace_back(words[13], line);
+            // With the homebrew program that ran, if any
+            const std::string app(reinterpret_cast<const char *>(words + 8), 12);
+            list.emplace_back(words[13], line + (words[0] == 9 && app[0] ? " " + std::string(app.c_str()) : ""));
         }
         std::sort(list.begin(), list.end());
         for (const auto &entry : list) {

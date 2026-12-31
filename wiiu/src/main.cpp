@@ -26,7 +26,7 @@
 **/
 WUPS_PLUGIN_NAME("ProtaRPC");
 WUPS_PLUGIN_DESCRIPTION("Shows your Wii U games and homebrew on Discord");
-WUPS_PLUGIN_VERSION("v1.5.0");
+WUPS_PLUGIN_VERSION("v1.6.0");
 WUPS_PLUGIN_AUTHOR("Protarium Network");
 WUPS_PLUGIN_LICENSE("GPLv2");
 
@@ -520,8 +520,8 @@ WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle ro
 #endif
         root.add(std::move(wiiCat));
 
-        auto wiiModeCat = WUPSConfigCategory::Create("Wii mode (RiftWii and USB loaders)");
-        wiiModeCat.add(WUPSConfigItemBoolean::Create(WII_MODE_STORAGE_KEY, "Notice when the console is turned off (restart after changing)", true, sWiiModeAlive, wiiModeAliveChanged));
+        auto wiiModeCat = WUPSConfigCategory::Create("Wii mode (homebrew and USB loaders)");
+        wiiModeCat.add(WUPSConfigItemBoolean::Create(WII_MODE_STORAGE_KEY, "Show homebrew, notice when turned off (restart after changing)", true, sWiiModeAlive, wiiModeAliveChanged));
         addCustomItem(wiiModeCat.getHandle(), "Status", wiiModeStatusValueDisplay, nullptr, nullptr);
         root.add(std::move(wiiModeCat));
     } catch (std::exception &e) {

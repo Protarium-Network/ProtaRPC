@@ -10,6 +10,7 @@ Shows what you are playing on your Wii U on Discord, without a PC in between. Wo
 | Installed homebrew | Name, author and icon stored on the console |
 | Wii U Menu and system apps | Wii U Menu |
 | Wii and GameCube games on the Wii U Menu | Name and icon, until you are back in the Wii U Menu or turn the console off |
+| Homebrew apps and the Wii Menu in Wii mode on a Wii U | Name and icon, until you turn the console off |
 | Discs and games started with RiftWii, USB Loader GX or WiiFlow, on a Wii or in Wii mode | Name and icon, if you also use [Protag](https://tag.protarium.online) with the same Discord account |
 
 - [`wiiu/`](wiiu/README.md): the Aroma plugin
