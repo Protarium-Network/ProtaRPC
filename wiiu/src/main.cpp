@@ -26,7 +26,7 @@
 **/
 WUPS_PLUGIN_NAME("ProtaRPC");
 WUPS_PLUGIN_DESCRIPTION("Shows your Wii U games and homebrew on Discord");
-WUPS_PLUGIN_VERSION("v1.6.0");
+WUPS_PLUGIN_VERSION("v1.7.0");
 WUPS_PLUGIN_AUTHOR("Protarium Network");
 WUPS_PLUGIN_LICENSE("GPLv2");
 

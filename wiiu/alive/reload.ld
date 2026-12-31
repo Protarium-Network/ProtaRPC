@@ -3,7 +3,7 @@ OUTPUT_ARCH(arm)
 SECTIONS {
     . = 0x01200000;
     .all : { *(.head) *(.text*) *(.rodata*) . = ALIGN(32); payload_start = .; }
-    /* pack.py puts alive.c behind it, in both builds */
+    /* pack.py puts alive.c behind it */
     PAYLOAD_AT = payload_start - insert_start;
     INSERT_SIZE = PAYLOAD_AT + PAYLOAD_SIZE;
     ASSERT(INSERT_SIZE <= 0x3000, "too big for its place")

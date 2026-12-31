@@ -30,6 +30,7 @@ int os_queue_create(void *buffer, int count);
 int os_queue_receive(int queue, u32 *message, int flags);
 int os_open(const char *path, int mode);
 int os_close(int fd);
+int os_read(int fd, void *data, u32 size);
 int os_ioctl(int fd, u32 command, const void *in, u32 in_size, void *out, u32 out_size);
 void os_sync_before_read(const void *data, u32 size);
 int os_ioctlv(int fd, u32 command, u32 in_count, u32 out_count, void *vectors);
@@ -51,8 +52,9 @@ SHARED struct {
 
 static int queue, kd = -1, net = -1, online;
 static u32 tenths; /* of a second, since the start */
-static u32 title; /* the lower half of the ID */
-static u8 app[41]; /* the folder of the program, @ and a title, ? when not known, or empty */
+static u32 title, title_type; /* the lower and the upper half of the ID */
+/* The folder of the program, @ and a title, ? when not known, = and the ID of a game, or empty */
+static u8 app[41];
 
 static void wait_for(int us)
 {
@@ -90,7 +92,7 @@ static char log_path[] = "/shared2/sys/protarpc.bin"; /* .0 to .f in Wii mode, f
 SHARED u8 log_attributes[0x4C];
 SHARED u32 log_words[16];
 /* What the network services answered: kd (since when, error, start), ip (since when, error, start),
- * how often kd was busy, the state of the connection */
+ * how often kd was busy */
 static int seen[8];
 #define see(what, value) (seen[what] = (value))
 static int log_writes;
@@ -140,23 +142,6 @@ static void log_step(int step, int outcome)
 #define see(what, value) (void)0
 #endif
 
-#ifdef ALIVE_LOG
-/* The state of the connection, as the console sees it */
-static int link_state(void)
-{
-    const int fd = os_open("/dev/net/ncd/manage", 0);
-    int state;
-
-    if (fd < 0)
-        return fd;
-    vectors[0].data = answer;
-    vectors[0].size = 0x20;
-    state = os_ioctlv(fd, 7, 0, 1, vectors);
-    os_close(fd);
-    return state < 0 ? state : *(int *)answer;
-}
-#endif
-
 /* Asks kd to start the network. Its own answer is in the buffer: -29 is busy, -15 already started */
 static int start_kd(void)
 {
@@ -175,12 +160,56 @@ static int start_kd(void)
     return state;
 }
 
+/* IOS 9 only knows the first place where the settings of the network were kept. On a Wii U they are
+ * only in the later one, and then it does without a network. It can also be given settings: that is
+ * in its memory, no file is changed. Newer ones look in both places.
+ * settings is in alive.ld, and only there in the old IOSes (give_old in reload.c) */
+#define SETTINGS_SIZE 0x1B5C
+extern u8 settings[];
+
+static int give_settings(void)
+{
+    int fd, ncd, got;
+
+    if (config.mode != MODE_LOADER || config.ios != 9)
+        return 1;
+    ncd = os_open("/dev/net/ncd/manage", 0);
+    if (ncd < 0)
+        return ncd;
+    vectors[0].data = answer;
+    vectors[0].size = 32;
+    got = os_ioctlv(ncd, 7, 0, 1, vectors); /* its state: 2 is that there are no settings to use */
+    if (got || ((u32 *)answer)[1] != 2) {
+        os_close(ncd);
+        return 1;
+    }
+    got = fd = os_open("/shared2/sys/net/02/config.dat", 1);
+    if (fd >= 0) {
+        got = os_read(fd, settings, SETTINGS_SIZE);
+        os_close(fd);
+    }
+    if (got == SETTINGS_SIZE) {
+        for (u32 i = 0; i < 3; i++)
+            settings[8 + 0x91C * i] &= ~8; /* it refuses settings with this flag */
+        vectors[0].data = settings;
+        vectors[0].size = SETTINGS_SIZE;
+        vectors[1].data = answer;
+        vectors[1].size = 32;
+        got = os_ioctlv(ncd, 4, 1, 1, vectors);
+        if (!got)
+            got = *(int *)answer;
+    }
+    os_close(ncd);
+    return got;
+}
+
 /* hurry: keep everything open, as it may not open a second time */
 static int start_network(int hurry)
 {
     int tries;
 
     trying(STEP_KD);
+    give_settings();
     if (kd < 0)
         kd = os_open("/dev/net/kd/request", 0);
     result = kd;
@@ -221,7 +250,6 @@ static int start_network(int hurry)
         }
         wait_for(SECOND);
     }
-    see(7, link_state());
     return STEP_ADDRESS;
 }
 
@@ -242,13 +270,18 @@ static u32 word(u32 address)
     return *(volatile u32 *)address;
 }
 
+static int is_game(void)
+{
+    os_sync_before_read((void *)0x500, 0x100);
+    return word(0x500) == 0x7C9043A6 && word(0x504) == 0x808000C0;
+}
+
 static u32 program_code(void)
 {
     u32 at, address;
 
-    os_sync_before_read((void *)0x500, 0x100);
-    if (word(0x500) == 0x7C9043A6 && word(0x504) == 0x808000C0)
-        return 0; /* a game */
+    if (is_game())
+        return 0;
     for (at = 0x500; at < 0x5FC; at += 4) {
         const u32 high = word(at), low = word(at + 4), reg = high >> 21 & 31;
 
@@ -313,6 +346,41 @@ static int read_folder(u32 path)
 
 static int in_wii_menu(void);
 
+static int is_one_of(u32 c, const char *list)
+{
+    while (*list && *list != (char)c)
+        list++;
+    return *list != 0;
+}
+
+/* Which game runs. The system knows it for what the Wii Menu started. A loader has often restarted
+ * the system, or its own channel is still there: then a disc has its ID at the start of the memory. */
+static void find_game(void)
+{
+    const int is_disc = title_type == 0x00010000;
+    u32 id[2] = {title, 0}, i, count = 4;
+
+    /* What Nintendo released starts with one of these. Channels, parts of the system, and those of a disc */
+    if ((title_type != 0x00010001 && title_type != 0x00010002 && title_type != 0x00010004) ||
+        !is_one_of(title >> 24, "CEFHJLMNPQRSWX")) {
+        os_sync_before_read((void *)0, 32);
+        id[0] = word(0);
+        id[1] = word(4);
+        count = 6;
+        if (word(0x18) != 0x5D1C9EA3 || (is_disc && id[0] != title))
+            return;
+    }
+    for (i = 0; i < count; i++) {
+        const u8 c = id[i / 4] >> (24 - 8 * (i % 4));
+
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
+            return;
+        app[1 + i] = c;
+    }
+    app[1 + count] = 0;
+    app[0] = '=';
+}
+
 static void find_app(void)
 {
     static u32 searched; /* nothing was found for this code: that is a lot of memory to look through again */
@@ -322,8 +390,11 @@ static void find_app(void)
     int i;
 
     app[0] = 0;
-    if (!at && !menu)
+    if (!at && !menu) {
+        if (is_game())
+            find_game();
         return;
+    }
     const u32 last = at > 0x803000 ? at - 0x800000 : 0x3000;
     for (at = code == searched ? 0 : at & ~31; at && at >= last; at -= 32) {
         /* A jump over it, and then the magic word, twice when there is a path */
@@ -370,7 +441,7 @@ static u32 look_up(void)
     return *(u32 *)entry;
 }
 
-/* The request, with the program behind the ID when there is one */
+/* The request, with the program or the game behind the ID when there is one */
 static u32 make_request(void)
 {
     const u32 id_end = sizeof("GET /wii?alive=") - 1 + 32;
@@ -379,7 +450,11 @@ static u32 make_request(void)
     if (!app[0] || n < id_end || text[id_end] != ' ')
         return n;
     n = id_end;
-    n += copy(text + n, "&app=", 6);
+    if (app[0] == '=') {
+        n += copy(text + n, "&id", 4);
+    } else {
+        n += copy(text + n, "&app=", 6);
+    }
     n += copy(text + n, (const char *)app, sizeof(app));
     return n + copy(text + n, config.request + id_end, sizeof(text) - n);
 }
@@ -440,7 +515,7 @@ static int in_wii_menu(void)
     const int es = os_open("/dev/es", 0);
     int found;
 
-    title = 0;
+    title = title_type = 0;
     if (es < 0)
         return menu_ios;
     vectors[0].data = answer;
@@ -448,15 +523,21 @@ static int in_wii_menu(void)
     ((u32 *)answer)[0] = ((u32 *)answer)[1] = 0;
     found = os_ioctlv(es, 0x20, 0, 1, vectors); /* the title that runs */
     os_close(es);
-    title = found < 0 ? 0 : ((u32 *)answer)[1];
+    if (found >= 0) {
+        title_type = ((u32 *)answer)[0];
+        title = ((u32 *)answer)[1];
+    }
     if (found < 0 || (!((u32 *)answer)[0] && !((u32 *)answer)[1]))
         return menu_ios;
     return ((u32 *)answer)[0] == 1 && ((u32 *)answer)[1] == 2;
 }
 
-/* A named app or the Wii Menu, not a game or something unknown */
+/* A named app or the Wii Menu, not something unknown. Of the games only those of the Virtual
+ * Console: they never use the network */
 static int is_named(void)
 {
+    if (app[0] == '=')
+        return !app[5] && title_type == 0x00010001 && is_one_of(app[1], "CEFJLMNPQX");
     return app[0] && app[0] != '?';
 }
 

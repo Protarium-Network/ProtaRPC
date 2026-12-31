@@ -54,8 +54,11 @@ reload_entry:
     ldr ip, [r2, #12]
     mov lr, pc
     bx ip
-    mov r0, r6
-    mov r1, r5
+    cmp r5, r6              /* the image is in r6 and its IOS in r5; in IOS 9 to 22 the other way */
+    movlo r0, r6
+    movlo r1, r5
+    movhs r0, r5
+    movhs r1, r6
     bl give
     adr r2, save
     ldr lr, [r2]
@@ -103,7 +106,7 @@ give:
     pop {r4, pc}
     .balign 4
 entries:                    /* struct entries of reload.c */
-    .word pool_entry - insert_start, reload_entry - insert_start, read_entry - insert_start
+    .word pool_entry - insert_start, reload_entry - insert_start, read_entry - insert_start, PAYLOAD_AT
     /* Where a kernel has the words: IOS 28..36 and 38; 37 and 41..55; 56..80 and the cIOSes */
     .word 0xffff0d60, 0xffff4441, 0xffff12e4, 0xffff2368, 0xffff178c, 0xffff3385, 0xffff4f71, 0xffff4efd
     .word 0xffff0d64, 0xffff4491, 0xffff12e8, 0xffff23c4, 0xffff179c, 0xffff33d1, 0xffff4fc1, 0xffff4f4d

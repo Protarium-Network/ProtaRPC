@@ -17,6 +17,7 @@ _start:
     syscall os_timer_destroy, 0x14
     syscall os_open, 0x1C
     syscall os_close, 0x1D
+    syscall os_read, 0x1E
     syscall os_write, 0x1F
     syscall os_ioctl, 0x21
     syscall os_ioctlv, 0x22

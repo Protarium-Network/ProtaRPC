@@ -75,13 +75,11 @@ const GAME_STARTS_MS = 60_000;
 /** These do not start games of their own, so the game has really ended. */
 const NEVER_LOADERS = new Set(['wii_menu', 'homebrew_channel']);
 
-/**
- * A sign of life from a homebrew app or the Wii Menu, which says what it is. It replaces a game that
- * was there, because the console only says this when no game runs.
- */
-export async function keepWiiApp(
+/** A sign of life that says what runs. It is shown when it is not there yet, unless `stays` is true. */
+async function keepOrShow(
 	aliveId: string,
-	key: string,
+	titleId: string,
+	stays: (shown: PresenceSession) => boolean,
 	buildActivity: () => Promise<DiscordActivity>
 ) {
 	const console = await db
@@ -92,7 +90,6 @@ export async function keepWiiApp(
 	if (!console) return;
 
 	const { discordAccountId } = console;
-	const titleId = WII_APP_PREFIX + key;
 
 	await inOrder(discordAccountId, async () => {
 		const session = await db
@@ -106,22 +103,47 @@ export async function keepWiiApp(
 			await db.update(presenceSession).set({ holdUntil }).where(eq(presenceSession.id, session.id));
 			return;
 		}
-		// A new game has the long time until its own first sign.
-		const newGame = Date.now() + WII_MODE_HOLD_MS - GAME_STARTS_MS;
-		const isGame = session?.titleId?.startsWith(WII_TITLE_PREFIX);
-		if (
-			!NEVER_LOADERS.has(key) &&
-			isGame &&
-			session?.holdUntil &&
-			session.holdUntil.getTime() > newGame
-		)
-			return;
+		if (session && stays(session)) return;
 
 		await publishActivity(discordAccountId, titleId, await buildActivity(), {
 			aliveId: null,
 			holdMs: WII_ALIVE_HOLD_MS
 		});
 	});
+}
+
+/**
+ * A sign of life from a homebrew app or the Wii Menu, which says what it is. It replaces a game that
+ * was there, because the console only says this when no game runs.
+ */
+export function keepWiiApp(
+	aliveId: string,
+	key: string,
+	buildActivity: () => Promise<DiscordActivity>
+) {
+	const stays = ({ titleId, holdUntil }: PresenceSession) => {
+		// A new game has the long time until its own first sign.
+		const newGame = Date.now() + WII_MODE_HOLD_MS - GAME_STARTS_MS;
+		const isGame = titleId?.startsWith(WII_TITLE_PREFIX);
+		return !NEVER_LOADERS.has(key) && !!isGame && !!holdUntil && holdUntil.getTime() > newGame;
+	};
+	return keepOrShow(aliveId, WII_APP_PREFIX + key, stays, buildActivity);
+}
+
+/**
+ * A sign of life from a game in Wii mode that says which one it is. Nothing else reports what the
+ * Wii Menu starts. For a disc a loader knows better, as a mod can have another ID than its disc.
+ */
+export async function keepWiiGameById(
+	aliveId: string,
+	game: string,
+	buildActivity: () => Promise<DiscordActivity>
+) {
+	const isDisc = game.length === 6;
+	const stays = ({ titleId }: PresenceSession) => isDisc && !!titleId?.startsWith(WII_TITLE_PREFIX);
+
+	await keepWiiGame(aliveId);
+	await keepOrShow(aliveId, WII_TITLE_PREFIX + game, stays, buildActivity);
 }
 
 const MAX_WAIT_MS = 10_000;

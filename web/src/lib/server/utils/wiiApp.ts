@@ -42,6 +42,7 @@ const SAME: Record<string, string> = {
 	'usbloader-gx': 'usbloader_gx',
 	usbloadergx: 'usbloader_gx',
 	usbloader: 'usbloader_gx',
+	riftwii_channel: 'riftwii',
 	wiiflow_lite: 'wiiflow',
 	wiiflowlite: 'wiiflow',
 	'retroarch-wii': 'retroarch'
