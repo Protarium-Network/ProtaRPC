@@ -331,14 +331,18 @@ void sendPresence(std::string token) {
     requestInFlight = false;
 }
 
-void sendPresenceNow() {
+/** False if an earlier one is still busy. **/
+bool sendPresenceNow() {
     if (!curlIsReady) {
-        return;
+        return true;
     }
 
     std::string token = getDeviceToken();
-    if (token.empty() || requestInFlight.exchange(true)) {
-        return;
+    if (token.empty()) {
+        return true;
+    }
+    if (requestInFlight.exchange(true)) {
+        return false;
     }
 
     const auto send = [](int, void *) {
@@ -348,6 +352,7 @@ void sendPresenceNow() {
     if (!sInBackground || !startOnBackgroundCore(send, 0)) {
         std::thread(sendPresence, token).detach();
     }
+    return true;
 }
 
 void presenceLoop(uint32_t generation) {
@@ -382,8 +387,9 @@ void presenceLoop(uint32_t generation) {
         if (++elapsed >= PRESENCE_INTERVAL_SECONDS) {
             elapsed = 0;
             // With only the HOME Menu on top there is nothing to show.
-            if (!sInBackground || front != 0) {
-                sendPresenceNow();
+            if ((!sInBackground || front != 0) && !sendPresenceNow()) {
+                // It may be about what was there before, so not in half a minute but in a second.
+                elapsed = PRESENCE_INTERVAL_SECONDS;
             }
         }
     }
