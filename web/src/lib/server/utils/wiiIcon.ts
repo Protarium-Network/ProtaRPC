@@ -2,13 +2,13 @@ import sharp from 'sharp';
 import { getIcon, putIcon } from '../storage';
 import { findSquares, hasSteamGrid } from './steamGrid';
 
-const ICON_SIZE = 512;
+export const ICON_SIZE = 512;
 const MAX_PICTURE_BYTES = 8_000_000;
-const MAX_PIXELS = 20_000_000;
+export const MAX_PIXELS = 20_000_000;
 // The title can be anywhere, so only the edge and the age ratings at the bottom are left out.
 const COVER_TOP = 0.025;
 const COVER_BOTTOM = 0.93;
-const TIMEOUT_MS = 4000;
+export const TIMEOUT_MS = 4000;
 const RETRY_MS = 60 * 60 * 1000;
 const RETRY_AFTER_ERROR_MS = 5 * 60 * 1000;
 
@@ -46,7 +46,7 @@ async function loadCovers() {
 	return byId;
 }
 
-/** `icon` is a game ID, with an s behind it for a square from SteamGridDB. */
+/** `icon` is a game ID, with an s behind it for a square from SteamGridDB, or belongs to an app. */
 export const wiiIconKey = (icon: string) => `wii/icons/${icon}.png`;
 const iconPath = (icon: string) => `/api/wii/icons/${icon}.png`;
 
@@ -92,7 +92,7 @@ async function getCoverUrls(game: string, disc: string | null): Promise<string[]
 }
 
 /** Null when there is no such picture. */
-async function download(url: string, signal: AbortSignal): Promise<Uint8Array | null> {
+export async function download(url: string, signal: AbortSignal): Promise<Uint8Array | null> {
 	const response = await fetch(url, { signal });
 	if (response.ok && !(Number(response.headers.get('content-length')) > MAX_PICTURE_BYTES)) {
 		return new Uint8Array(await response.arrayBuffer());
@@ -103,7 +103,7 @@ async function download(url: string, signal: AbortSignal): Promise<Uint8Array | 
 }
 
 /** Some pictures have round corners, and then they do not fill the square. */
-async function fillsSquare(picture: Uint8Array): Promise<boolean> {
+export async function fillsSquare(picture: Uint8Array): Promise<boolean> {
 	const { data, info } = await sharp(picture, { limitInputPixels: MAX_PIXELS })
 		.resize(64, 64, { fit: 'cover' })
 		.ensureAlpha()
@@ -148,7 +148,7 @@ async function makeCoverIcon(game: string, disc: string | null): Promise<Buffer 
 }
 
 /** The path of an icon that is stored already or can be made now. */
-async function getOrMake(icon: string, make: () => Promise<Buffer | null>) {
+export async function getOrMake(icon: string, make: () => Promise<Buffer | null>) {
 	try {
 		if (await getIcon(wiiIconKey(icon))) return iconPath(icon);
 		if (!mayAsk(icon)) return null;
@@ -159,7 +159,7 @@ async function getOrMake(icon: string, make: () => Promise<Buffer | null>) {
 		}
 		askLater(icon, RETRY_MS);
 	} catch (err) {
-		console.error(`No icon ${icon} for a Wii game:`, err);
+		console.error(`No icon ${icon} for Wii mode:`, err);
 		askLater(icon, RETRY_AFTER_ERROR_MS);
 	}
 	return null;

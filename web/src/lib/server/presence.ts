@@ -19,11 +19,15 @@ const SWEEP_INTERVAL_MS = 30_000;
 
 /** Before the game ID of a game that Protag reported. */
 export const WII_TITLE_PREFIX = 'WII-';
+/** Before the folder of a homebrew app in Wii mode. */
+export const WII_APP_PREFIX = 'WIIAPP-';
 
 /** A Wii game that reports itself does so every half minute. One lost sign may not end it. */
 export const WII_ALIVE_HOLD_MS = 90_000;
 
 export type WiiMode = {
+	/** How long the status stays without another sign. */
+	holdMs?: number;
 	/** What the game reports with, when it can. See wiiu/alive. */
 	aliveId: string | null;
 };
@@ -66,6 +70,52 @@ export async function keepWiiGame(aliveId: string) {
 		);
 }
 
+/** A loader reports a game just before it starts it, and can still send a sign of itself after that. */
+const GAME_STARTS_MS = 60_000;
+
+/**
+ * A sign of life from a homebrew app or the Wii Menu, which says what it is. It replaces a game that
+ * was there, because the console only says this when no game runs.
+ */
+export async function keepWiiApp(
+	aliveId: string,
+	key: string,
+	buildActivity: () => Promise<DiscordActivity>
+) {
+	const console = await db
+		.select({ discordAccountId: wiiU.discordAccountId })
+		.from(wiiU)
+		.where(and(eq(wiiU.aliveId, aliveId), isNull(wiiU.revokedAt)))
+		.get();
+	if (!console) return;
+
+	const { discordAccountId } = console;
+	const titleId = WII_APP_PREFIX + key;
+
+	await inOrder(discordAccountId, async () => {
+		const session = await db
+			.select()
+			.from(presenceSession)
+			.where(eq(presenceSession.discordAccountId, discordAccountId))
+			.get();
+		const holdUntil = new Date(Date.now() + WII_ALIVE_HOLD_MS);
+
+		if (session?.titleId === titleId) {
+			await db.update(presenceSession).set({ holdUntil }).where(eq(presenceSession.id, session.id));
+			return;
+		}
+		// A new game has the long time until its own first sign.
+		const newGame = Date.now() + WII_MODE_HOLD_MS - GAME_STARTS_MS;
+		const isGame = session?.titleId?.startsWith(WII_TITLE_PREFIX);
+		if (isGame && session?.holdUntil && session.holdUntil.getTime() > newGame) return;
+
+		await publishActivity(discordAccountId, titleId, await buildActivity(), {
+			aliveId: null,
+			holdMs: WII_ALIVE_HOLD_MS
+		});
+	});
+}
+
 const MAX_WAIT_MS = 10_000;
 const queues = new Map<string, Promise<unknown>>();
 
@@ -97,7 +147,7 @@ export async function publishActivity(
 	wiiMode: WiiMode | null = null
 ) {
 	const now = new Date();
-	const holdUntil = wiiMode ? new Date(now.getTime() + WII_MODE_HOLD_MS) : null;
+	const holdUntil = wiiMode ? new Date(now.getTime() + (wiiMode.holdMs ?? WII_MODE_HOLD_MS)) : null;
 	const aliveId = wiiMode?.aliveId ?? null;
 
 	const [session] = await db

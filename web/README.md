@@ -138,6 +138,11 @@ this goes to `http://<Protag>/wii?alive=<ID>`, and Protag passes it on to `/api/
 2 minutes after the last one. This also works for games that RiftWii or a USB loader starts on a Wii U with
 the plugin: the console tells its ID before it goes into Wii mode. Without any sign it stays for at most 3 hours.
 
+Homebrew apps and the Wii Menu can add what they are: `&app=usbloader_gx` (the folder of the app), `&app=@00000002` (the title ID of
+a channel) or `&app=?` (unknown homebrew). Discord then shows that app, until 1.5 to 2 minutes after its last sign. Names come from
+the [Open Shop Channel](https://oscwii.org) (`node scripts/wii-apps.mjs` updates that list) and icons from `static`, SteamGridDB or
+the logo of the app. The admin panel can change both.
+
 ## Admin panel
 
 An internal website to choose how games and homebrew look on Discord:
