@@ -4,7 +4,8 @@ import { getWiiMode, inOrder, publishActivity, type WiiMode } from '#lib/server/
 import {
 	buildDiscordActivity,
 	buildHomeActivity,
-	buildHomebrewActivity
+	buildHomebrewActivity,
+	buildSystemAppActivity
 } from '#lib/server/utils/DiscordActivity.ts';
 import { endDiscordHeadlessSession } from '#lib/server/utils/DiscordAuth.ts';
 import {
@@ -13,6 +14,7 @@ import {
 	getStandardTitle,
 	isTrusted
 } from '#lib/server/utils/consoleTitles.ts';
+import { getSystemApp } from '#lib/server/utils/systemApp.ts';
 import { getTitle, isSystemTitle, normaliseTitleId } from '#lib/server/utils/titles.ts';
 
 export const POST: RequestHandler = async ({ request, locals }) => {
@@ -34,7 +36,9 @@ async function showTitle(
 ) {
 	if (isSystemTitle(titleId)) {
 		forgetTitle(consoleId);
-		await publishActivity(account.id, titleId, buildHomeActivity());
+		const app = getSystemApp(titleId);
+		const activity = app ? buildSystemAppActivity(app) : buildHomeActivity();
+		await publishActivity(account.id, titleId, activity);
 		return new Response(null, { status: 204 });
 	}
 

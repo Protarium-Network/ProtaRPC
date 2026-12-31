@@ -1,5 +1,6 @@
 import { ActivityPlatform, type DiscordActivity } from '#lib/types/discord.ts';
 import type { Homebrew } from './homebrew';
+import type { SystemApp } from './systemApp';
 import type { TitleResult } from './titles';
 
 const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID;
@@ -51,6 +52,12 @@ export function buildWiiActivity(
 	const activity = buildActivity(name, image?.startsWith('/') ? image : '/homebrew.png', publisher);
 	activity.details = 'Playing on Wii';
 	if (image?.startsWith('https:')) activity.assets!.large_image = image;
+	return activity;
+}
+
+export function buildSystemAppActivity({ name, doing, icon }: SystemApp): DiscordActivity {
+	const activity = buildActivity(name, icon);
+	activity.details = doing;
 	return activity;
 }
 
