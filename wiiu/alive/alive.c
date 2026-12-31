@@ -44,8 +44,8 @@ SHARED struct {
     u32 size;
 } vectors[4];
 
-static int queue, net = -1;
-static u32 seconds;
+static int queue, kd = -1, net = -1, online;
+static u32 tenths; /* of a second, since the start */
 
 static void wait_for(int us)
 {
@@ -54,7 +54,7 @@ static void wait_for(int us)
 
     os_queue_receive(queue, &message, 0);
     os_timer_destroy(timer);
-    seconds += (u32)us / SECOND;
+    tenths += (u32)us / (SECOND / 10);
 }
 
 static u32 copy(u8 *to, const volatile char *from, u32 room)
@@ -82,8 +82,9 @@ static int result; /* of the step that failed */
 #define BUSY 0x7FFFFFFF
 SHARED u8 log_attributes[0x4C];
 SHARED u32 log_words[16];
-/* What the network services answered: kd (since when, error, start), ip (since when, error, start) */
-static int seen[6];
+/* What the network services answered: kd (since when, error, start), ip (since when, error, start),
+ * how often kd was busy, the state of the connection */
+static int seen[8];
 #define see(what, value) (seen[what] = (value))
 static int log_writes;
 
@@ -108,11 +109,11 @@ static void log_step(int step, int outcome)
         log_words[0] = step;
         log_words[1] = outcome;
         log_words[2] = log_writes;
-        for (u32 i = 0; i < 6; i++)
+        for (u32 i = 0; i < 8; i++)
             log_words[3 + i] = seen[i];
-        log_words[9] = seconds;
+        log_words[11] = tenths / 10;
         os_sync_after_write(log_words, 64);
-        os_write(fd, log_words, 40);
+        os_write(fd, log_words, 48);
         os_close(fd);
     }
     if (step == STEP_DONE)
@@ -122,45 +123,88 @@ static void log_step(int step, int outcome)
 #else
 #define log_step(step, outcome) (void)(step)
 #define trying(step) (void)0
-#define see(what, value) (void)(value)
+#define see(what, value) (void)0
 #endif
 
-static int start_network(void)
+#ifdef ALIVE_LOG
+/* The state of the connection, as the console sees it */
+static int link_state(void)
 {
-    int tries, kd;
+    const int fd = os_open("/dev/net/ncd/manage", 0);
+    int state;
+
+    if (fd < 0)
+        return fd;
+    vectors[0].data = answer;
+    vectors[0].size = 0x20;
+    state = os_ioctlv(fd, 7, 0, 1, vectors);
+    os_close(fd);
+    return state < 0 ? state : *(int *)answer;
+}
+#endif
+
+/* Asks kd to start the network. Its own answer is in the buffer: -29 is busy, -15 already started */
+static int start_kd(void)
+{
+    int tries, state = 0;
+
+    for (tries = 0; tries < 100; tries++) {
+        *(int *)answer = 0;
+        state = os_ioctl(kd, 6, 0, 0, answer, 0x20);
+        if (!state)
+            state = *(int *)answer;
+        if (state != -29)
+            break;
+        see(6, tries + 1);
+        wait_for(SECOND / 10);
+    }
+    return state;
+}
+
+/* hurry: keep everything open, as it may not open a second time */
+static int start_network(int hurry)
+{
+    int tries;
 
     trying(STEP_KD);
-    kd = os_open("/dev/net/kd/request", 0);
+    if (kd < 0)
+        kd = os_open("/dev/net/kd/request", 0);
+    result = kd;
     if (kd >= 0) {
-        see(0, seconds);
-        /* "Already started" is fine too */
-        result = os_ioctl(kd, 6, 0, 0, answer, 0x20);
+        see(0, tenths);
+        result = start_kd();
         see(2, result);
-        os_close(kd);
+        if (!hurry) {
+            os_close(kd);
+            kd = -1;
+        }
     } else {
         /* Go on without it: the network may be there already */
-        result = kd;
         see(1, kd);
     }
     trying(STEP_OPEN);
-    net = os_open("/dev/net/ip/top", 0);
+    if (net < 0)
+        net = os_open("/dev/net/ip/top", 0);
     if (net < 0) {
         see(4, net);
-        if (kd < 0)
+        if (result < 0)
             return STEP_KD;
         result = net;
         return STEP_OPEN;
     }
-    see(3, seconds);
+    see(3, tenths);
     trying(STEP_STARTUP);
     result = os_ioctl(net, SO_STARTUP, 0, 0, 0, 0);
     see(5, result);
     trying(STEP_ADDRESS);
-    for (tries = 0; tries < 15; tries++) {
-        if (os_ioctl(net, SO_GETHOSTID, 0, 0, 0, 0))
+    for (tries = 0; tries < (hurry ? 40 : 15); tries++) {
+        if (os_ioctl(net, SO_GETHOSTID, 0, 0, 0, 0)) {
+            online = 1;
             return 0;
+        }
         wait_for(SECOND);
     }
+    see(7, link_state());
     return STEP_ADDRESS;
 }
 
@@ -248,16 +292,19 @@ int main(void)
 #endif
     wait_for(hurry ? SECOND : FIRST_WAIT);
     for (;;) {
-        int step = net < 0 ? start_network() : 0;
+        int step = online ? 0 : start_network(hurry);
 
         if (!step)
             step = report();
         log_step(step, result);
-        if (step != STEP_DONE && net >= 0) {
+        if (step != STEP_DONE) {
             /* A game may have stopped the network, so begin again */
-            os_close(net);
-            net = -1;
+            online = 0;
+            if (net >= 0 && !(hurry && step == STEP_ADDRESS)) {
+                os_close(net);
+                net = -1;
+            }
         }
-        wait_for(hurry && step != STEP_DONE && seconds < 60 ? SECOND : INTERVAL);
+        wait_for(hurry && step != STEP_DONE && tenths < 600 ? SECOND : INTERVAL);
     }
 }
