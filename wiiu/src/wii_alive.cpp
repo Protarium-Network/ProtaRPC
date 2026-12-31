@@ -310,10 +310,11 @@ namespace {
         sLastWiiMode.clear();
         sWiiModeList.clear();
         // The first IOS of the last time tells which files belong to it. Others can be older.
-        uint32_t newest = 0, id = 0;
+        uint32_t id = 0;
         if (const auto first = storage.read((path + "1").c_str()); first.size() >= 64) {
             memcpy(&id, first.data() + 56, sizeof(id));
         }
+        std::vector<std::pair<uint32_t, std::string>> list;
         for (int i = 0; i < 16; i++) {
             const auto data = storage.read((path + "0123456789abcdef"[i]).c_str());
             if (data.size() < 64) {
@@ -321,15 +322,27 @@ namespace {
             }
             uint32_t words[16];
             memcpy(words, data.data(), sizeof(words));
-            char line[80];
+            char line[96];
             snprintf(line, sizeof(line), "#%u IOS%u title %08x run %08x: ", static_cast<unsigned>(words[13]), static_cast<unsigned>(words[12]),
                      static_cast<unsigned>(words[15]), static_cast<unsigned>(words[14]));
-            const std::string text = line + describe(data);
-            sWiiModeList += "  " + text + "\n";
-            if (words[14] == id && words[13] >= newest) {
-                newest       = words[13];
-                sLastWiiMode = text;
+            sWiiModeList += "  " + (line + describe(data)) + "\n";
+            if (words[14] != id) {
+                continue;
             }
+            // Short, so that all of them fit in the notification: number:IOS=step(result)
+            if (words[0] == 0) {
+                snprintf(line, sizeof(line), "%u:%u=-", static_cast<unsigned>(words[13]), static_cast<unsigned>(words[12]));
+            } else if (words[1] == 0x7FFFFFFF) {
+                snprintf(line, sizeof(line), "%u:%u=%u?", static_cast<unsigned>(words[13]), static_cast<unsigned>(words[12]), static_cast<unsigned>(words[0]));
+            } else {
+                snprintf(line, sizeof(line), "%u:%u=%u(%d)", static_cast<unsigned>(words[13]), static_cast<unsigned>(words[12]),
+                         static_cast<unsigned>(words[0]), static_cast<int>(words[1]));
+            }
+            list.emplace_back(words[13], line);
+        }
+        std::sort(list.begin(), list.end());
+        for (const auto &entry : list) {
+            sLastWiiMode += entry.second + "  ";
         }
         storage.unmount("/vol/protarpc_cmpt");
     }

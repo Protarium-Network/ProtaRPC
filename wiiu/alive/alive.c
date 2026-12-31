@@ -189,6 +189,9 @@ static int start_network(int hurry)
         /* Go on without it: the network may be there already */
         see(1, kd);
     }
+    /* Starting the sockets now could wait forever. Try again later, as any other program does */
+    if (!hurry && result < 0 && result != -15)
+        return STEP_KD;
     trying(STEP_OPEN);
     if (net < 0)
         net = os_open("/dev/net/ip/top", 0);
@@ -283,22 +286,26 @@ static int report(void)
 }
 
 /* In the Wii Menu no game is played, so a status that is still there may end. A program that starts
- * another IOS has no title in there, so that is never taken for the menu. */
+ * another IOS has no title in there. Priiloader does that for the menu too, but only the menu uses
+ * IOS80. */
 static int in_wii_menu(void)
 {
     const int es = os_open("/dev/es", 0);
     int found;
 
     if (es < 0)
-        return 0;
+        return config.ios == 80;
     vectors[0].data = answer;
     vectors[0].size = 8;
+    ((u32 *)answer)[0] = ((u32 *)answer)[1] = 0;
     found = os_ioctlv(es, 0x20, 0, 1, vectors); /* the title that runs */
     os_close(es);
 #ifdef ALIVE_LOG
     title = found < 0 ? (u32)found : ((u32 *)answer)[1];
 #endif
-    return found >= 0 && ((u32 *)answer)[0] == 1 && ((u32 *)answer)[1] == 2;
+    if (found < 0 || (!((u32 *)answer)[0] && !((u32 *)answer)[1]))
+        return config.ios == 80;
+    return ((u32 *)answer)[0] == 1 && ((u32 *)answer)[1] == 2;
 }
 
 int main(void)
