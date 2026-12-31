@@ -72,6 +72,8 @@ export async function keepWiiGame(aliveId: string) {
 
 /** A loader reports a game just before it starts it, and can still send a sign of itself after that. */
 const GAME_STARTS_MS = 60_000;
+/** These do not start games of their own, so the game has really ended. */
+const NEVER_LOADERS = new Set(['wii_menu', 'homebrew_channel']);
 
 /**
  * A sign of life from a homebrew app or the Wii Menu, which says what it is. It replaces a game that
@@ -107,7 +109,13 @@ export async function keepWiiApp(
 		// A new game has the long time until its own first sign.
 		const newGame = Date.now() + WII_MODE_HOLD_MS - GAME_STARTS_MS;
 		const isGame = session?.titleId?.startsWith(WII_TITLE_PREFIX);
-		if (isGame && session?.holdUntil && session.holdUntil.getTime() > newGame) return;
+		if (
+			!NEVER_LOADERS.has(key) &&
+			isGame &&
+			session?.holdUntil &&
+			session.holdUntil.getTime() > newGame
+		)
+			return;
 
 		await publishActivity(discordAccountId, titleId, await buildActivity(), {
 			aliveId: null,

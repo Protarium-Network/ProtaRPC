@@ -10,6 +10,8 @@ typedef unsigned char u8;
 #define SECOND 1000000
 #define FIRST_WAIT (20 * SECOND) /* let the game start first */
 #define INTERVAL (30 * SECOND)
+#define LOOK (2 * SECOND)   /* between looks whether another app runs */
+#define RETRY (3 * SECOND)  /* when the network was not ready for an app */
 
 /* Filled in by src/wii_alive.cpp */
 struct config {
@@ -313,6 +315,7 @@ static int in_wii_menu(void);
 
 static void find_app(void)
 {
+    static u32 searched; /* nothing was found for this code: that is a lot of memory to look through again */
     const int menu = in_wii_menu(); /* also finds the title */
     const u32 code = program_code();
     u32 at = code;
@@ -322,7 +325,7 @@ static void find_app(void)
     if (!at && !menu)
         return;
     const u32 last = at > 0x803000 ? at - 0x800000 : 0x3000;
-    for (at &= ~31; at && at >= last; at -= 32) {
+    for (at = code == searched ? 0 : at & ~31; at && at >= last; at -= 32) {
         /* A jump over it, and then the magic word, twice when there is a path */
         if (word(at + 4) == ARG && word(at) >> 26 == 18) {
             os_sync_before_read((void *)at, 32);
@@ -331,6 +334,8 @@ static void find_app(void)
             break;
         }
     }
+    if (at < last)
+        searched = code;
     /* The Homebrew Channel, for example, has no path */
     if (menu) /* the Wii Menu itself, or something that Priiloader started in its place */
         title = code ? 0 : 2;
@@ -449,6 +454,55 @@ static int in_wii_menu(void)
     return ((u32 *)answer)[0] == 1 && ((u32 *)answer)[1] == 2;
 }
 
+/* A named app or the Wii Menu, not a game or something unknown */
+static int is_named(void)
+{
+    return app[0] && app[0] != '?';
+}
+
+/* Apps and the Wii Menu can be shown soon, as they do not mind the network. A game has the time to
+ * start, and so has what is unknown: that is often a program that only runs for a moment. What was
+ * in memory before can still be there, so an app has to be there two times in a row */
+static void wait_for_app(void)
+{
+    u8 before[sizeof(app)];
+    u32 i, same;
+
+    before[0] = 0;
+    wait_for(LOOK);
+    while (tenths < FIRST_WAIT / (SECOND / 10)) {
+        find_app();
+        same = is_named();
+        for (i = 0; i < sizeof(app); i++) {
+            if (before[i] != app[i])
+                same = 0;
+            before[i] = app[i];
+            if (!app[i])
+                break;
+        }
+        if (same)
+            return;
+        wait_for(SECOND);
+    }
+}
+
+/* Until the next sign, which comes sooner when another app starts */
+static void wait_for_change(void)
+{
+    const u32 end = tenths + INTERVAL / (SECOND / 10), code = program_code();
+    u32 now;
+
+    while (tenths < end) {
+        wait_for(LOOK);
+        now = program_code();
+        if (now && now != code) {
+            wait_for(LOOK);
+            if (program_code() == now)
+                return;
+        }
+    }
+}
+
 int main(void)
 {
     /* Nintendont takes over the system software soon after its start, and services that are not
@@ -468,7 +522,10 @@ int main(void)
         log_step(0, 0); /* it runs */
     }
 #endif
-    wait_for(hurry ? SECOND : FIRST_WAIT);
+    if (config.mode == MODE_LOADER)
+        wait_for_app();
+    else
+        wait_for(hurry ? SECOND : FIRST_WAIT);
     for (;;) {
         if (config.mode == MODE_LOADER) {
 #ifdef ALIVE_LOG
@@ -494,6 +551,11 @@ int main(void)
                 net = -1;
             }
         }
-        wait_for(hurry && step != STEP_DONE && tenths < 600 ? SECOND : INTERVAL);
+        if (step != STEP_DONE && tenths < 600 && (hurry || (config.mode == MODE_LOADER && is_named())))
+            wait_for(hurry ? SECOND : RETRY);
+        else if (config.mode == MODE_LOADER)
+            wait_for_change();
+        else
+            wait_for(INTERVAL);
     }
 }
