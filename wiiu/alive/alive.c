@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  *
- * Runs inside the Wii system software (IOS) while a Wii game from the Wii U Menu is played, and
- * tells the server every 30 seconds that the console is still on. No plugin runs in Wii mode.
+ * Runs inside the Wii system software (IOS) while a Wii game is played, and tells the server every
+ * 30 seconds that the console is still on. No plugin runs in Wii mode.
  * It is only in memory, and never touches the game. */
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -16,9 +16,11 @@ struct config {
     char magic[8];
     char host[56];
     char request[192];
-    u32 gamecube; /* insert.c sets it for Nintendont */
+    u32 mode; /* insert.c and reload.c set these */
+    u32 ios, count; /* only with MODE_LOADER */
 };
-volatile struct config config __attribute__((aligned(32), section(".data.config"))) = {{'P', 'R', 'P', 'C', 'A', 'L', 'I', 'V'}, "", "", 0};
+enum { MODE_GAME, MODE_GAMECUBE, MODE_LOADER };
+volatile struct config config __attribute__((aligned(32), section(".data.config"))) = {{'P', 'R', 'P', 'C', 'A', 'L', 'I', 'V'}, "", "", MODE_GAME, 0, 0};
 
 int os_timer_create(int first, int repeat, int queue, int message);
 int os_timer_destroy(int timer);
@@ -78,10 +80,11 @@ static int result; /* of the step that failed */
 #ifdef ALIVE_LOG
 /* For finding out what goes wrong on a real console: every step before it is tried, in a file the
  * plugin reads. Nothing more once it worked, and never without end: this is flash memory. */
-#define LOG_PATH "/shared2/sys/protarpc.bin"
+static char log_path[] = "/shared2/sys/protarpc.bin"; /* .0 to .f in Wii mode, for each IOS */
 #define BUSY 0x7FFFFFFF
 SHARED u8 log_attributes[0x4C];
 SHARED u32 log_words[16];
+static u32 title;
 /* What the network services answered: kd (since when, error, start), ip (since when, error, start),
  * how often kd was busy, the state of the connection */
 static int seen[8];
@@ -97,14 +100,14 @@ static void log_step(int step, int outcome)
     if (!log_writes) {
         fd = os_open("/dev/fs", 0);
         if (fd >= 0) {
-            copy(log_attributes + 6, LOG_PATH, 64);
+            copy(log_attributes + 6, log_path, 64);
             log_attributes[70] = log_attributes[71] = log_attributes[72] = 3;
             os_ioctl(fd, 9, log_attributes, 0x4C, 0, 0); /* create; fails when it is there already */
             os_close(fd);
         }
     }
     log_writes++;
-    fd = os_open(LOG_PATH, 2);
+    fd = os_open(log_path, 2);
     if (fd >= 0) {
         log_words[0] = step;
         log_words[1] = outcome;
@@ -112,8 +115,12 @@ static void log_step(int step, int outcome)
         for (u32 i = 0; i < 8; i++)
             log_words[3 + i] = seen[i];
         log_words[11] = tenths / 10;
+        log_words[12] = config.ios;
+        log_words[13] = config.count;
+        log_words[14] = *(volatile u32 *)(config.request + 16); /* a part of the ID */
+        log_words[15] = title;
         os_sync_after_write(log_words, 64);
-        os_write(fd, log_words, 48);
+        os_write(fd, log_words, 64);
         os_close(fd);
     }
     if (step == STEP_DONE)
@@ -182,6 +189,9 @@ static int start_network(int hurry)
         /* Go on without it: the network may be there already */
         see(1, kd);
     }
+    /* Starting the sockets now could wait forever. Try again later, as any other program does */
+    if (!hurry && result < 0 && result != -15)
+        return STEP_KD;
     trying(STEP_OPEN);
     if (net < 0)
         net = os_open("/dev/net/ip/top", 0);
@@ -275,23 +285,55 @@ static int report(void)
     return step;
 }
 
+/* In the Wii Menu no game is played, so a status that is still there may end. A program that starts
+ * another IOS has no title in there. Priiloader does that for the menu too, but only the menu uses
+ * IOS80. The first IOS is the menu's as well, and its number is not known (0). */
+static int in_wii_menu(void)
+{
+    const int menu_ios = config.ios == 80 || !config.ios;
+    const int es = os_open("/dev/es", 0);
+    int found;
+
+    if (es < 0)
+        return menu_ios;
+    vectors[0].data = answer;
+    vectors[0].size = 8;
+    ((u32 *)answer)[0] = ((u32 *)answer)[1] = 0;
+    found = os_ioctlv(es, 0x20, 0, 1, vectors); /* the title that runs */
+    os_close(es);
+#ifdef ALIVE_LOG
+    title = found < 0 ? (u32)found : ((u32 *)answer)[1];
+#endif
+    if (found < 0 || (!((u32 *)answer)[0] && !((u32 *)answer)[1]))
+        return menu_ios;
+    return ((u32 *)answer)[0] == 1 && ((u32 *)answer)[1] == 2;
+}
+
 int main(void)
 {
     /* Nintendont takes over the system software soon after its start, and services that are not
      * ready by then stay that way. So with a GameCube game this has to be quick. */
-    const int hurry = config.gamecube;
+    const int hurry = config.mode == MODE_GAMECUBE;
 
     queue = os_queue_create(queue_buffer, 8);
     if (queue < 0)
         return 0;
 #ifdef ALIVE_LOG
+    if (config.mode == MODE_LOADER) {
+        log_path[sizeof(log_path) - 4] = "0123456789abcdef"[config.count & 15];
+        log_path[sizeof(log_path) - 3] = 0;
+    }
     if (!hurry) {
-        wait_for(5 * SECOND);
+        wait_for((config.mode == MODE_LOADER ? 2 : 5) * SECOND);
         log_step(0, 0); /* it runs */
     }
 #endif
     wait_for(hurry ? SECOND : FIRST_WAIT);
     for (;;) {
+        if (config.mode == MODE_LOADER && in_wii_menu()) {
+            wait_for(INTERVAL);
+            continue;
+        }
         int step = online ? 0 : start_network(hurry);
 
         if (!step)

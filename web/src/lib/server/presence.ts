@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, like, or, sql } from 'drizzle-orm';
 import { db } from './db/index.ts';
-import { presenceSession } from './db/schema.ts';
+import { presenceSession, wiiU } from './db/schema.ts';
 import type { DiscordActivity } from '../types/discord.ts';
 import {
 	DiscordApiError,
@@ -16,6 +16,9 @@ export const WII_MODE_HOLD_MS = 3 * 60 * 60_000;
 type PresenceSession = typeof presenceSession.$inferSelect;
 
 const SWEEP_INTERVAL_MS = 30_000;
+
+/** Before the game ID of a game that Protag reported. */
+export const WII_TITLE_PREFIX = 'WII-';
 
 /** A Wii game that reports itself does so every half minute. One lost sign may not end it. */
 export const WII_ALIVE_HOLD_MS = 90_000;
@@ -38,12 +41,29 @@ export function getWiiMode(request: Request): WiiMode | null {
 /**
  * A sign of life from a Wii game. From the first one on, the status ends soon after they stop.
  * Before that nobody knows whether they get through, so it keeps the long time.
+ *
+ * RiftWii and USB loaders report the game to Protag, which does not know the console. The console
+ * told its ID to us before it went into Wii mode.
  */
 export async function keepWiiGame(aliveId: string) {
 	await db
 		.update(presenceSession)
 		.set({ holdUntil: new Date(Date.now() + WII_ALIVE_HOLD_MS) })
-		.where(eq(presenceSession.aliveId, aliveId));
+		.where(
+			or(
+				eq(presenceSession.aliveId, aliveId),
+				and(
+					like(presenceSession.titleId, `${WII_TITLE_PREFIX}%`),
+					inArray(
+						presenceSession.discordAccountId,
+						db
+							.select({ id: wiiU.discordAccountId })
+							.from(wiiU)
+							.where(and(eq(wiiU.aliveId, aliveId), isNull(wiiU.revokedAt)))
+					)
+				)
+			)
+		);
 }
 
 const MAX_WAIT_MS = 10_000;

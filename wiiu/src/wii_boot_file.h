@@ -15,9 +15,15 @@ struct AliveConfig {
     std::string request; // at most 191 characters
 };
 
-// Puts the signal of ../alive into c2w.img, the program that starts Wii games from the Wii U Menu.
-// The file may be Nintendo's, or have been changed by ProMote before. stockSha1 is only for tests.
-BootFileResult addAliveToBootFile(std::vector<uint8_t> &file, const uint8_t key[16], const AliveConfig &config,
+// The two versions of c2w.img
+enum class BootFile {
+    Game,    // starts Wii games from the Wii U Menu
+    WiiMode, // starts the Wii Menu, with everything that is started from there
+};
+
+// Puts the signal of ../alive into c2w.img. The file may be Nintendo's, or have been changed by
+// ProMote before. stockSha1 is only for tests.
+BootFileResult addAliveToBootFile(BootFile which, std::vector<uint8_t> &file, const uint8_t key[16], const AliveConfig &config,
                                   const uint8_t *stockSha1 = nullptr);
 
 // Uses the SHA-1 of a text as an ID that cannot be guessed.

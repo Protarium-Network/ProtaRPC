@@ -10,10 +10,7 @@
 
 namespace {
     constexpr size_t HEADER      = 0x200;
-    constexpr size_t BODY        = 0x37000;
-    constexpr size_t ELF         = 0x804;
-    constexpr size_t SECOND_PART = ELF + 0x54; // its program header
-    constexpr size_t BOOT_AT     = 0xECE8;     // text that nothing prints
+    constexpr size_t SECOND_PART = 0x54; // from the ELF header: its second program header
     constexpr size_t BOOT_ROOM   = 0x440;
     constexpr size_t BLOB_AT     = 0xF800; // from ELF: debug information that nothing loads
     constexpr size_t BLOB_ROOM   = 0x20000;
@@ -21,11 +18,51 @@ namespace {
     constexpr uint32_t RUNS_AT   = 0x01200000; // where the blob is when it is called
     constexpr uint32_t MAGIC[2]  = {0x50525043, 0x414C4956}; // "PRPCALIV"
 
-    constexpr uint8_t STOCK_SHA1[20] = {0xd0, 0xf3, 0x00, 0x94, 0x23, 0x21, 0xa3, 0x61, 0xe8, 0x50,
-                                        0x90, 0xd2, 0x55, 0x44, 0x8c, 0xb5, 0x65, 0xb0, 0xa9, 0x67};
-    constexpr struct {
-        uint32_t at, was, to;
-    } CALLS[] = {{0x973C, 0xEB00139D, BOOT_A}, {0x974C, 0xEBFFFF75, BOOT_B}, {0x9CD8, 0xE3A02401, BOOT_C}};
+    struct Words {
+        const uint32_t *data;
+        size_t size;
+    };
+    struct Target {
+        uint8_t sha1[20]; // of Nintendo's file, without its header
+        size_t body;
+        size_t elf;
+        uint32_t length, sections; // of the program, and where its list of sections is
+        size_t bootAt;             // text that nothing prints
+        struct {
+            uint32_t at, was, to;
+        } calls[3];
+        Words boot, blob;
+        uint32_t entry, before; // in the blob
+        const uint32_t (&configs)[2];
+    };
+    const Target GAME = {
+            {0xd0, 0xf3, 0x00, 0x94, 0x23, 0x21, 0xa3, 0x61, 0xe8, 0x50, 0x90, 0xd2, 0x55, 0x44, 0x8c, 0xb5, 0x65, 0xb0, 0xa9, 0x67},
+            0x37000,
+            0x804,
+            0x7678,
+            0x314A0,
+            0xECE8,
+            {{0x973C, 0xEB00139D, BOOT_A}, {0x974C, 0xEBFFFF75, BOOT_B}, {0x9CD8, 0xE3A02401, BOOT_C}},
+            {ALIVE_BOOT, std::size(ALIVE_BOOT)},
+            {ALIVE_BLOB, std::size(ALIVE_BLOB)},
+            0,
+            ALIVE_BEFORE,
+            ALIVE_CONFIGS,
+    };
+    const Target WII_MODE = {
+            {0x07, 0xd8, 0x60, 0xa3, 0xdb, 0xe2, 0xa6, 0x73, 0x70, 0x7b, 0xde, 0x04, 0x40, 0xea, 0x10, 0xdb, 0x78, 0x28, 0xb1, 0x1f},
+            0x36000,
+            0x7C4,
+            0x73A0,
+            0x309A8,
+            0xEAD0,
+            {{0x96A0, 0xEB001343, BOOT_A}, {0x96B0, 0xEBFFFF84, BOOT_B}, {0x9C3C, 0xE3A02401, BOOT_C}},
+            {ALIVE_BOOT_WII, std::size(ALIVE_BOOT_WII)},
+            {RELOAD_BLOB, std::size(RELOAD_BLOB)},
+            RELOAD_ENTRY,
+            RELOAD_BEFORE,
+            RELOAD_CONFIGS,
+    };
 
     uint32_t get32(const uint8_t *p) {
         return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
@@ -216,55 +253,57 @@ namespace {
     }
 
     // The three words at the end of the boot piece: the size, sum and start of the blob
-    uint8_t *findBlobInfo(uint8_t *file, size_t words) {
-        for (size_t at = BOOT_AT; words && at + 12 <= BOOT_AT + BOOT_ROOM; at += 4) {
+    uint8_t *findBlobInfo(const Target &target, uint8_t *file, size_t words) {
+        for (size_t at = target.bootAt; words && at + 12 <= target.bootAt + BOOT_ROOM; at += 4) {
             const uint32_t entry = get32(file + at + 8);
             if (get32(file + at) == words && entry >= RUNS_AT && entry < RUNS_AT + 4 * words &&
-                get32(file + at + 4) == sumOf(file + ELF + BLOB_AT, words)) {
+                get32(file + at + 4) == sumOf(file + target.elf + BLOB_AT, words)) {
                 return file + at;
             }
         }
         return nullptr;
     }
 
-    bool isStock(const uint8_t *file) {
-        for (const auto &call : CALLS) {
+    bool isStock(const Target &target, const uint8_t *file) {
+        for (const auto &call : target.calls) {
             if (get32(file + call.at) != call.was) {
                 return false;
             }
         }
         for (int i = 0; i < 8; i++) {
-            if (get32(file + SECOND_PART + 4 * i)) {
+            if (get32(file + target.elf + SECOND_PART + 4 * i)) {
                 return false;
             }
         }
-        return get32(file + ELF + 0x2C) >> 16 == 1 && get32(file + BOOT_AT) == 0x7076723A;
+        return get32(file + target.elf + 0x2C) >> 16 == 1 && get32(file + target.elf + 0x20) == target.sections &&
+               get32(file + target.bootAt) == 0x7076723A;
     }
 
-    BootFileResult addBlob(uint8_t *file, const AliveConfig &config, bool stock) {
-        uint8_t *blob = file + ELF + BLOB_AT;
+    BootFileResult addBlob(const Target &target, uint8_t *file, const AliveConfig &config, bool stock) {
+        uint8_t *elf  = file + target.elf;
+        uint8_t *blob = elf + BLOB_AT;
         size_t words  = 0;
         uint8_t *info;
 
-        if (get32(file + ELF) != 0x7F454C46 || get32(file + ELF + 0x1C) != 0x34 || get32(file + ELF + 0x38) != 0x8000 ||
-            get32(file + ELF + 0x44) != 0x7678) {
+        if (get32(elf) != 0x7F454C46 || get32(elf + 0x1C) != 0x34 || get32(elf + 0x38) != 0x8000 ||
+            get32(elf + 0x44) != target.length) {
             return BootFileResult::Unknown;
         }
         if (stock) {
-            if (!isStock(file)) {
+            if (!isStock(target, file)) {
                 return BootFileResult::Unknown;
             }
-            for (const auto &call : CALLS) {
-                put32(file + call.at, 0xEB000000 | ((BOOT_AT + call.to - call.at - 8) >> 2 & 0xFFFFFF));
+            for (const auto &call : target.calls) {
+                put32(file + call.at, 0xEB000000 | ((target.bootAt + call.to - call.at - 8) >> 2 & 0xFFFFFF));
             }
-            for (size_t i = 0; i < std::size(ALIVE_BOOT); i++) {
-                put32(file + BOOT_AT + 4 * i, ALIVE_BOOT[i]);
+            for (size_t i = 0; i < target.boot.size; i++) {
+                put32(file + target.bootAt + 4 * i, target.boot.data[i]);
             }
-            info = file + BOOT_AT + 4 * (std::size(ALIVE_BOOT) - 3);
+            info = file + target.bootAt + 4 * (target.boot.size - 3);
         } else {
-            const uint8_t *part = file + SECOND_PART;
+            const uint8_t *part = elf + SECOND_PART;
             const uint32_t size = get32(part + 16);
-            if (get32(file + ELF + 0x2C) >> 16 != 2 || get32(part) != 1 || get32(part + 4) != BLOB_AT ||
+            if (get32(elf + 0x2C) >> 16 != 2 || get32(part) != 1 || get32(part + 4) != BLOB_AT ||
                 get32(part + 8) != BLOB_MEM || (size & 3) || size > BLOB_ROOM || get32(part + 20) != size) {
                 return BootFileResult::Unknown;
             }
@@ -274,57 +313,58 @@ namespace {
                     return BootFileResult::AlreadyDone;
                 }
             }
-            info = findBlobInfo(file, words);
+            info = findBlobInfo(target, file, words);
             if (!info) {
                 return BootFileResult::Unknown;
             }
         }
 
-        const size_t all = words + std::size(ALIVE_BLOB);
+        const size_t all = words + target.blob.size;
         if (4 * all > BLOB_ROOM) {
             return BootFileResult::Unknown;
         }
         uint8_t *ours = blob + 4 * words;
-        for (size_t i = 0; i < std::size(ALIVE_BLOB); i++) {
-            put32(ours + 4 * i, ALIVE_BLOB[i]);
+        for (size_t i = 0; i < target.blob.size; i++) {
+            put32(ours + 4 * i, target.blob.data[i]);
         }
         // Theirs is called first.
-        put32(ours + ALIVE_BEFORE, words ? get32(info + 8) : 0);
-        for (const uint32_t at : ALIVE_CONFIGS) {
+        put32(ours + target.before, words ? get32(info + 8) : 0);
+        for (const uint32_t at : target.configs) {
             memcpy(ours + at + 8, config.host.c_str(), config.host.size() + 1);
             memcpy(ours + at + 64, config.request.c_str(), config.request.size() + 1);
         }
 
         const uint32_t part[8] = {1, BLOB_AT, BLOB_MEM, BLOB_MEM, uint32_t(4 * all), uint32_t(4 * all), 7, 4};
         for (int i = 0; i < 8; i++) {
-            put32(file + SECOND_PART + 4 * i, part[i]);
+            put32(elf + SECOND_PART + 4 * i, part[i]);
         }
-        put32(file + ELF + 0x2C, 2 << 16 | (get32(file + ELF + 0x2C) & 0xFFFF));
+        put32(elf + 0x2C, 2 << 16 | (get32(elf + 0x2C) & 0xFFFF));
         put32(info, all);
         put32(info + 4, sumOf(blob, all));
-        put32(info + 8, RUNS_AT + 4 * words);
+        put32(info + 8, RUNS_AT + 4 * words + target.entry);
         return BootFileResult::Changed;
     }
 } // namespace
 
-BootFileResult addAliveToBootFile(std::vector<uint8_t> &file, const uint8_t key[16], const AliveConfig &config,
+BootFileResult addAliveToBootFile(BootFile which, std::vector<uint8_t> &file, const uint8_t key[16], const AliveConfig &config,
                                   const uint8_t *stockSha1) {
-    if (file.size() != HEADER + BODY || get32(file.data()) != 0xEFA282D9 || get32(file.data() + 0x1AC) != BODY ||
+    const Target &target = which == BootFile::Game ? GAME : WII_MODE;
+    if (file.size() != HEADER + target.body || get32(file.data()) != 0xEFA282D9 || get32(file.data() + 0x1AC) != target.body ||
         config.host.size() > 55 || config.request.size() > 191) {
         return BootFileResult::Unknown;
     }
     uint8_t *body  = file.data() + HEADER;
-    const auto sum = sha1(body, BODY);
+    const auto sum = sha1(body, target.body);
     if (memcmp(sum.data(), file.data() + 0x1B0, sum.size()) != 0) {
         return BootFileResult::Unknown;
     }
-    const bool stock = memcmp(sum.data(), stockSha1 ? stockSha1 : STOCK_SHA1, sum.size()) == 0;
+    const bool stock = memcmp(sum.data(), stockSha1 ? stockSha1 : target.sha1, sum.size()) == 0;
 
     const Aes aes(key);
-    aes.decrypt(body, BODY);
-    const BootFileResult result = addBlob(file.data(), config, stock);
-    aes.encrypt(body, BODY);
-    const auto newSum = sha1(body, BODY);
+    aes.decrypt(body, target.body);
+    const BootFileResult result = addBlob(target, file.data(), config, stock);
+    aes.encrypt(body, target.body);
+    const auto newSum = sha1(body, target.body);
     memcpy(file.data() + 0x1B0, newSum.data(), newSum.size());
     return result;
 }

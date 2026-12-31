@@ -40,7 +40,9 @@ export const wiiU = sqliteTable('wii_u', {
 		.notNull()
 		.$defaultFn(() => new Date()),
 	lastSeenAt: integer('last_seen_at', { mode: 'timestamp' }),
-	revokedAt: integer('revoked_at', { mode: 'timestamp' })
+	revokedAt: integer('revoked_at', { mode: 'timestamp' }),
+	// The ID this console reports with in Wii mode. A new one every time it is turned on.
+	aliveId: text('alive_id')
 });
 
 export const authSession = sqliteTable(
