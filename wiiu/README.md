@@ -30,6 +30,15 @@ Every 30 seconds, while an app is open and the console is linked:
 For Wii and GameCube games both requests also have the header `X-ProtaRPC-Mode: wii`. The console restarts in Wii mode, where no plugin
 runs, so the server keeps the status until it hears from the console again, for at most 3 hours.
 
+## System apps
+
+Miiverse, the Friend List, the eShop, the browser and Download Management run in a process of their own, on top of the Wii U Menu or a
+game, and no plugin code can send from there. The app below them sends the title ID of what is in front instead, every 30 seconds.
+
+- `OSSendAppSwitchRequest` tells which process comes to the front. Notifications is a part of the HOME Menu, and is recognised by the
+  package that the HOME Menu loads for it.
+- In the background only core 2 goes on, so the thread that sends is created on that core.
+
 ## Signs of life from Wii games
 
 `alive/alive.c` runs inside the Wii system software while a Wii game from the Wii U Menu is played, and tells the server every 30 seconds

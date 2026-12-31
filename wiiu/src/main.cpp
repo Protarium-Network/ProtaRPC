@@ -2,9 +2,12 @@
 #include "homebrew.h"
 #include "utils/logger.h"
 #include "wii_alive.h"
+#include <coreinit/filesystem.h>
+#include <coreinit/memdefaultheap.h>
 #include <coreinit/thread.h>
 #include <coreinit/title.h>
 #include <coreinit/time.h>
+#include <sysapp/switch.h>
 #include <cstdint>
 #include <wups.h>
 #include <wups/config/WUPSConfigCategory.h>
@@ -14,6 +17,7 @@
 #include <curl/curl.h>
 
 #include <cstdio>
+#include <cstring>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -190,6 +194,69 @@ struct RunningApp {
 };
 RunningApp sApp;
 
+/**
+    The system apps at the bottom of the Wii U Menu and the HOME Menu run in a process of their own, on top of the
+    Wii U Menu or a game. That one goes on in the background, and tells the server what is in front of it.
+**/
+// Notifications are a part of the HOME Menu instead of a process, so this is only a number of our own.
+constexpr uint32_t NOTIFICATIONS = 100;
+
+std::atomic<uint32_t> sFrontProcess{0};
+std::atomic<uint32_t> sFrontSince{0}; // in seconds
+std::atomic<bool> sInBackground{false};
+
+uint32_t nowInSeconds() {
+    return static_cast<uint32_t>(OSTicksToSeconds(OSGetTime()));
+}
+
+uint64_t frontTitle() {
+    if (!sInBackground) {
+        return 0;
+    }
+    // The region does not matter to the server, this is the American one.
+    switch (sFrontProcess.load()) {
+        case SYSAPP_PFID_BROWSER:
+            return 0x000500301001210A;
+        case SYSAPP_PFID_ESHOP:
+            return 0x000500301001410A;
+        case SYSAPP_PFID_FRIENDLIST:
+            return 0x000500301001510A;
+        case SYSAPP_PFID_MIIVERSE:
+            return 0x000500301001610A;
+        case SYSAPP_PFID_DOWNLOAD_MANAGEMENT:
+            return 0x000500301001810A;
+        case NOTIFICATIONS:
+            return 0x000500101004D100;
+        default:
+            return 0;
+    }
+}
+
+/**
+    In the background only core 2 goes on: a thread that is anywhere else stands still until the app is back.
+    A std::thread may run on every core and cannot be moved afterwards, so this one starts there.
+**/
+bool startOnBackgroundCore(OSThreadEntryPointFn entry, int argument) {
+    constexpr uint32_t STACK_SIZE = 128 * 1024;
+
+    auto *thread = static_cast<OSThread *>(MEMAllocFromDefaultHeapEx(sizeof(OSThread) + STACK_SIZE, 16));
+    if (!thread) {
+        return false;
+    }
+    memset(thread, 0, sizeof(*thread));
+
+    if (!OSCreateThread(thread, entry, argument, nullptr, reinterpret_cast<uint8_t *>(thread) + sizeof(OSThread) + STACK_SIZE,
+                        STACK_SIZE, 16, OS_THREAD_ATTRIB_AFFINITY_CPU2 | OS_THREAD_ATTRIB_DETACHED)) {
+        MEMFreeToDefaultHeap(thread);
+        return false;
+    }
+    OSSetThreadDeallocator(thread, [](OSThread *ended, void *) { MEMFreeToDefaultHeap(ended); });
+    // The same as for a std::thread: a game on this core gets its turn every millisecond.
+    OSSetThreadRunQuantum(thread, 1000);
+    OSResumeThread(thread);
+    return true;
+}
+
 constexpr int MAX_ICON_ATTEMPTS = 3;
 
 void uploadIcon(const std::string &token) {
@@ -231,6 +298,15 @@ long sendHomebrew(const std::string &token) {
     return postHomebrew(token);
 }
 
+// Also from ON_RELEASE_FOREGROUND, which cannot wait long.
+long sendFrontTitle(const std::string &token, uint64_t titleId, long timeoutSeconds) {
+    char titleIdHex[17];
+    snprintf(titleIdHex, sizeof(titleIdHex), "%016llx", static_cast<unsigned long long>(titleId));
+
+    std::string response;
+    return httpPost(std::string(SERVER_URL) + "/api/updatePresence", titleIdHex, response, token, timeoutSeconds);
+}
+
 long sendTitle(const std::string &token, uint64_t titleId) {
     char titleIdHex[17];
     snprintf(titleIdHex, sizeof(titleIdHex), "%016llx", static_cast<unsigned long long>(titleId));
@@ -252,7 +328,8 @@ void sendPresence(std::string token) {
         sApp.checked    = true;
     }
 
-    const long status = sApp.isHomebrew ? sendHomebrew(token) : sendTitle(token, OSGetTitleID());
+    const uint64_t front = sApp.isWii ? 0 : frontTitle();
+    const long status    = front != 0 ? sendFrontTitle(token, front, 25L) : sApp.isHomebrew ? sendHomebrew(token) : sendTitle(token, OSGetTitleID());
     DEBUG_FUNCTION_LINE_INFO("Presence update finished, status %ld", status);
     if (status == 401) {
         handleUnauthorized();
@@ -260,21 +337,33 @@ void sendPresence(std::string token) {
     requestInFlight = false;
 }
 
-void sendPresenceNow() {
+/** False if an earlier one is still busy. **/
+bool sendPresenceNow() {
     if (!curlIsReady) {
-        return;
+        return true;
     }
 
     std::string token = getDeviceToken();
-    if (token.empty() || requestInFlight.exchange(true)) {
-        return;
+    if (token.empty()) {
+        return true;
+    }
+    if (requestInFlight.exchange(true)) {
+        return false;
     }
 
-    std::thread(sendPresence, token).detach();
+    const auto send = [](int, void *) {
+        sendPresence(getDeviceToken());
+        return 0;
+    };
+    if (!sInBackground || !startOnBackgroundCore(send, 0)) {
+        std::thread(sendPresence, token).detach();
+    }
+    return true;
 }
 
 void presenceLoop(uint32_t generation) {
-    int elapsed = PRESENCE_INTERVAL_SECONDS;
+    int elapsed    = PRESENCE_INTERVAL_SECONDS;
+    uint64_t front = frontTitle();
 
     while (sPresenceLoopRunning.load() && sPresenceLoopGeneration.load() == generation) {
         OSSleepTicks(OSSecondsToTicks(1));
@@ -291,9 +380,23 @@ void presenceLoop(uint32_t generation) {
         }
 #endif
 
+        // From the HOME Menu another app can open while this one stays in the background.
+        if (const uint64_t now = frontTitle(); now != front) {
+            front   = now;
+            elapsed = PRESENCE_INTERVAL_SECONDS;
+            if (front != 0) {
+                // One that was busy when the app went to the background may stand still.
+                requestInFlight = false;
+            }
+        }
+
         if (++elapsed >= PRESENCE_INTERVAL_SECONDS) {
             elapsed = 0;
-            sendPresenceNow();
+            // With only the HOME Menu on top there is nothing to show.
+            if ((!sInBackground || front != 0) && !sendPresenceNow()) {
+                // It may be about what was there before, so not in half a minute but in a second.
+                elapsed = PRESENCE_INTERVAL_SECONDS;
+            }
         }
     }
 }
@@ -304,7 +407,13 @@ void startPresenceLoop() {
     sPresenceLoopRunning = true;
 
     DEBUG_FUNCTION_LINE_INFO("Presence loop started (generation %u)", generation);
-    std::thread(presenceLoop, generation).detach();
+    const auto loop = [](int argument, void *) {
+        presenceLoop(static_cast<uint32_t>(argument));
+        return 0;
+    };
+    if (!startOnBackgroundCore(loop, static_cast<int>(generation))) {
+        std::thread(presenceLoop, generation).detach();
+    }
 }
 
 // end presence
@@ -594,6 +703,8 @@ ON_APPLICATION_START() {
 
     // Requests of the previous app ended together with it.
     sApp            = {};
+    sFrontProcess   = 0;
+    sInBackground   = false;
     requestInFlight = false;
 
     if ((sWiiAlive || sWiiModeAlive) && !getDeviceToken().empty()) {
@@ -616,11 +727,23 @@ ON_APPLICATION_ENDS() {
 }
 
 ON_RELEASE_FOREGROUND() {
+    // An older request was refused, or that app is closed again.
+    if (nowInSeconds() - sFrontSince > 10) {
+        sFrontProcess = 0;
+    }
+    sInBackground = true;
+    const std::string token = getDeviceToken();
+    if (const uint64_t front = frontTitle(); front != 0 && !sApp.isWii && !token.empty()) {
+        sendFrontTitle(token, front, 2L);
+        return;
+    }
     DEBUG_FUNCTION_LINE_INFO("ON_RELEASE_FOREGROUND: clearing presence");
     endPresence(getDeviceToken());
 }
 
 ON_ACQUIRED_FOREGROUND() {
+    sInBackground = false;
+    sFrontProcess = 0;
     DEBUG_FUNCTION_LINE_INFO("ON_ACQUIRED_FOREGROUND: restoring presence");
     sendPresenceNow();
 }
@@ -633,3 +756,29 @@ ON_APPLICATION_REQUESTS_EXIT() {
 
     endPresence(getDeviceToken());
 }
+
+/**
+    The only way to bring another process to the front. It is also called by the HOME Menu and by the system apps,
+    so this may do nothing more than remember which one.
+**/
+DECL_FUNCTION(int32_t, OSSendAppSwitchRequest, uint32_t process, void *args, uint32_t size, uint32_t a, uint32_t b, uint32_t c) {
+    // The HOME Menu is only on top of what was there.
+    if (process != SYSAPP_PFID_HOME_MENU) {
+        sFrontProcess = process;
+        sFrontSince   = nowInSeconds();
+    }
+    return real_OSSendAppSwitchRequest(process, args, size, a, b, c);
+}
+WUPS_MUST_REPLACE_FOR_PROCESS(OSSendAppSwitchRequest, WUPS_LOADER_LIBRARY_COREINIT, OSSendAppSwitchRequest, WUPS_FP_TARGET_PROCESS_ALL);
+
+/** The HOME Menu loads another package when it shows the notifications, and its own again afterwards. **/
+DECL_FUNCTION(int32_t, FSOpenFileAsync, FSClient *client, FSCmdBlock *block, const char *path, const char *mode, FSFileHandle *handle,
+              FSErrorFlag errors, FSAsyncData *async) {
+    if (path && strstr(path, "/Package/Inf")) {
+        sFrontProcess = NOTIFICATIONS;
+    } else if (path && sFrontProcess == NOTIFICATIONS && strstr(path, "/Package/Hbm")) {
+        sFrontProcess = 0;
+    }
+    return real_FSOpenFileAsync(client, block, path, mode, handle, errors, async);
+}
+WUPS_MUST_REPLACE_FOR_PROCESS(FSOpenFileAsync, WUPS_LOADER_LIBRARY_COREINIT, FSOpenFileAsync, WUPS_FP_TARGET_PROCESS_HOME_MENU);

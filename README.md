@@ -8,7 +8,8 @@ Shows what you are playing on your Wii U on Discord, without a PC in between. Wo
 | `.wuhb` from the SD card | Name, author and icon from the `.wuhb` |
 | `.rpx` from the SD card | The file name |
 | Installed homebrew | Name, author and icon stored on the console |
-| Wii U Menu and system apps | Wii U Menu |
+| Miiverse, Friend List, Nintendo eShop, Internet Browser, Notifications and Download Management | Name, icon and what you do there |
+| Wii U Menu and other system apps | Wii U Menu |
 | Wii and GameCube games on the Wii U Menu | Name and icon, until you are back in the Wii U Menu or turn the console off |
 | Homebrew apps and the Wii Menu in Wii mode on a Wii U | Name and icon, until you turn the console off |
 | Games that the Wii Menu starts in Wii mode on a Wii U, such as Virtual Console | Name and icon, until you turn the console off |
