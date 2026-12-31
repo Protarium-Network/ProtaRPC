@@ -1,8 +1,9 @@
 import sharp from 'sharp';
 import { getIcon, putIcon } from '../storage';
+import { findSquare, hasSteamGrid } from './steamGrid';
 
 const ICON_SIZE = 512;
-const MAX_COVER_BYTES = 8_000_000;
+const MAX_PICTURE_BYTES = 8_000_000;
 const MAX_PIXELS = 20_000_000;
 // The title can be anywhere, so only the edge and the age ratings at the bottom are left out.
 const COVER_TOP = 0.025;
@@ -13,8 +14,15 @@ const RETRY_AFTER_ERROR_MS = 5 * 60 * 1000;
 
 const LANGUAGES: Record<string, string> = { E: 'US', J: 'JA', K: 'KO', W: 'ZH' };
 
-// Games without a cover, so other servers are not asked again at every start.
+// Icons that were not found, so other servers are not asked again at every start.
 const missing = new Map<string, number>();
+
+function askLater(icon: string, delay: number) {
+	if (missing.size >= 1000) missing.clear();
+	missing.set(icon, Date.now() + delay);
+}
+
+const mayAsk = (icon: string) => (missing.get(icon) ?? 0) <= Date.now();
 
 let covers: Promise<Map<string, string>> | undefined;
 
@@ -28,7 +36,17 @@ async function loadCovers() {
 	return byId;
 }
 
-export const wiiIconKey = (game: string) => `wii/icons/${game}.png`;
+/** `icon` is a game ID, with an s behind it for a square from SteamGridDB. */
+export const wiiIconKey = (icon: string) => `wii/icons/${icon}.png`;
+const iconPath = (icon: string) => `/api/wii/icons/${icon}.png`;
+
+/** The cover of libretro of a game, as system/name. */
+async function findCover(game: string): Promise<string | undefined> {
+	const byId = await (covers ??= loadCovers());
+	// The last letter is the region. A cover from another region is better than none.
+	const regions = ['P', 'E', 'J', 'K'].map((region) => game.slice(0, 3) + region);
+	return [game, game.slice(0, 4), ...regions].map((id) => byId.get(id)).find(Boolean);
+}
 
 /**
  * Makes a square icon of the front of a box. It fills the whole square: a cut would lose a part of
@@ -49,10 +67,7 @@ export async function coverToIcon(cover: Uint8Array): Promise<Buffer> {
 }
 
 async function getCoverUrls(game: string, disc: string | null): Promise<string[]> {
-	const byId = await (covers ??= loadCovers());
-	// The last letter is the region. A cover from another region is better than none.
-	const regions = ['P', 'E', 'J', 'K'].map((region) => game.slice(0, 3) + region);
-	const cover = [game, game.slice(0, 4), ...regions].map((id) => byId.get(id)).find(Boolean);
+	const cover = await findCover(game);
 	const urls: string[] = [];
 	if (cover) {
 		const [system, name] = cover.split('/');
@@ -68,10 +83,10 @@ async function getCoverUrls(game: string, disc: string | null): Promise<string[]
 	return urls;
 }
 
-/** Null when there is no such cover. */
-async function download(url: string): Promise<Uint8Array | null> {
-	const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-	if (response.ok && !(Number(response.headers.get('content-length')) > MAX_COVER_BYTES)) {
+/** Null when there is no such picture. */
+async function download(url: string, signal: AbortSignal): Promise<Uint8Array | null> {
+	const response = await fetch(url, { signal });
+	if (response.ok && !(Number(response.headers.get('content-length')) > MAX_PICTURE_BYTES)) {
 		return new Uint8Array(await response.arrayBuffer());
 	}
 	await response.body?.cancel();
@@ -79,40 +94,66 @@ async function download(url: string): Promise<Uint8Array | null> {
 	throw new Error(`${url} answered ${response.status}`);
 }
 
-/**
- * The path of the icon of a Wii or GameCube game, or null when there is no cover for it. `disc` is
- * the picture from Protag.
- */
-export async function getWiiIcon(game: string, disc: string | null): Promise<string | null> {
-	const path = `/api/wii/icons/${game}.png`;
-	let retry = RETRY_MS;
+/** A picture that players made as a square, from SteamGridDB. */
+async function makeSquareIcon(game: string, name: string): Promise<Buffer | null> {
+	const signal = AbortSignal.timeout(TIMEOUT_MS);
+	const cover = await findCover(game);
+	const url = await findSquare([name, cover?.split('/')[1] ?? ''], signal);
+	const picture = url && (await download(url, signal));
+	if (!picture) return null;
+	return sharp(picture, { limitInputPixels: MAX_PIXELS })
+		.resize(ICON_SIZE, ICON_SIZE, { fit: 'cover' })
+		.png()
+		.toBuffer();
+}
 
-	try {
-		if (await getIcon(wiiIconKey(game))) return path;
-		if ((missing.get(game) ?? 0) > Date.now()) return null;
-
-		const unreachable = new Set<string>();
-		for (const url of await getCoverUrls(game, disc)) {
-			const { host } = new URL(url);
-			if (unreachable.has(host)) continue;
-			try {
-				const cover = await download(url);
-				if (!cover) continue;
-				await putIcon(wiiIconKey(game), await coverToIcon(cover));
-				return path;
-			} catch (err) {
-				console.error(`No icon for Wii game ${game} from ${host}:`, err);
-				unreachable.add(host);
-				retry = RETRY_AFTER_ERROR_MS;
-			}
+async function makeCoverIcon(game: string, disc: string | null): Promise<Buffer | null> {
+	let failure: unknown;
+	const unreachable = new Set<string>();
+	for (const url of await getCoverUrls(game, disc)) {
+		const { host } = new URL(url);
+		if (unreachable.has(host)) continue;
+		try {
+			const cover = await download(url, AbortSignal.timeout(TIMEOUT_MS));
+			if (cover) return await coverToIcon(cover);
+		} catch (err) {
+			failure = err;
+			unreachable.add(host);
 		}
-	} catch (err) {
-		console.error(`No icon for Wii game ${game}:`, err);
-		retry = RETRY_AFTER_ERROR_MS;
 	}
-
-	// The picture of the disc is shown instead.
-	if (missing.size >= 1000) missing.clear();
-	missing.set(game, Date.now() + retry);
+	if (failure) throw failure;
 	return null;
+}
+
+/** The path of an icon that is stored already or can be made now. */
+async function getOrMake(icon: string, make: () => Promise<Buffer | null>) {
+	try {
+		if (await getIcon(wiiIconKey(icon))) return iconPath(icon);
+		if (!mayAsk(icon)) return null;
+		const png = await make();
+		if (png) {
+			await putIcon(wiiIconKey(icon), png);
+			return iconPath(icon);
+		}
+		askLater(icon, RETRY_MS);
+	} catch (err) {
+		console.error(`No icon ${icon} for a Wii game:`, err);
+		askLater(icon, RETRY_AFTER_ERROR_MS);
+	}
+	return null;
+}
+
+/**
+ * The path of the icon of a Wii or GameCube game, or null when there is no picture for it. Then the
+ * disc from Protag is shown instead.
+ */
+export async function getWiiIcon(
+	game: string,
+	name: string,
+	disc: string | null
+): Promise<string | null> {
+	const square = hasSteamGrid
+		? await getOrMake(`${game}s`, () => makeSquareIcon(game, name))
+		: null;
+	return square ?? (await getOrMake(game, () => makeCoverIcon(game, disc)));
 }

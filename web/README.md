@@ -125,9 +125,10 @@ In Wii mode the plugin cannot run. RiftWii, USB Loader GX and WiiFlow report eve
 2. Set `PROTARPC_URL` of Protag to this server.
 3. Run `docker compose up -d` for both.
 
-The icon of a game is made of its cover from [libretro](https://thumbnails.libretro.com), or from GameTDB. The server makes it
-once and keeps it with the other icons. Without a cover Discord shows the disc. `node scripts/wii-covers.mjs` updates the list of
-covers.
+The icon of a game comes from [SteamGridDB](https://www.steamgriddb.com) when `STEAMGRIDDB_API_KEY` is in `.env`. Otherwise, or
+when there is no square picture for it, the server makes one of the cover from [libretro](https://thumbnails.libretro.com) or
+GameTDB. It does so once and keeps it with the other icons. Without a cover Discord shows the disc.
+`node scripts/wii-covers.mjs` updates the list of covers.
 
 It works for players who signed in on both sites with the same Discord account. The game stays until the player is back in the
 Wii U Menu, until Protag says that it ended, or for at most 3 hours.
