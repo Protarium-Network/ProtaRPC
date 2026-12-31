@@ -26,12 +26,13 @@
 **/
 WUPS_PLUGIN_NAME("ProtaRPC");
 WUPS_PLUGIN_DESCRIPTION("Shows your Wii U games and homebrew on Discord");
-WUPS_PLUGIN_VERSION("v1.4.0");
+WUPS_PLUGIN_VERSION("v1.5.0");
 WUPS_PLUGIN_AUTHOR("Protarium Network");
 WUPS_PLUGIN_LICENSE("GPLv2");
 
 #define TOKEN_STORAGE_KEY                 "deviceToken"
 #define WII_ALIVE_STORAGE_KEY             "wiiAlive"
+#define WII_MODE_STORAGE_KEY              "wiiModeAlive"
 
 /**
     All of this defines can be used in ANY file.
@@ -47,8 +48,9 @@ constexpr int PRESENCE_INTERVAL_SECONDS = 30;
 
 bool curlIsReady = false;
 
-// Whether Wii games from the Wii U Menu tell the server that the console is still on.
-bool sWiiAlive = true;
+// Whether Wii games tell the server that the console is still on: from the Wii U Menu, and in Wii mode.
+bool sWiiAlive     = true;
+bool sWiiModeAlive = true;
 
 enum class LinkState : uint32_t {
     Unlinked = 0,
@@ -146,13 +148,14 @@ long httpPost(const std::string &url, const std::string &body, std::string &resp
     if (wiiMode) {
         // The last sign of life until the console is back from Wii mode, so the server has to keep the status.
         headers = curl_slist_append(headers, "X-ProtaRPC-Mode: wii");
-        // With this the server hears from the game itself, and notices when the console is turned off.
-        const std::string aliveId = sWiiAlive ? wiiAliveId() : "";
+    }
+    if (!token.empty()) {
+        // With this the server hears from Wii games themselves, and notices when the console is turned off.
+        // Sent every time, as nothing announces that Wii mode is about to start.
+        const std::string aliveId = wiiAliveId();
         if (!aliveId.empty()) {
             headers = curl_slist_append(headers, ("X-ProtaRPC-Alive: " + aliveId).c_str());
         }
-    }
-    if (!token.empty()) {
         std::string auth = "Authorization: Bearer " + token;
         headers = curl_slist_append(headers, auth.c_str());
     }
@@ -463,15 +466,20 @@ void addCustomItem(WUPSConfigCategoryHandle catHandle, const char *displayName,
     }
 }
 
-std::string wiiStatusText() {
-    if (!sWiiAlive) {
+std::string wiiStatusText(bool wiiMode) {
+    if (!(wiiMode ? sWiiModeAlive : sWiiAlive)) {
         return "Off";
     }
-    return getDeviceToken().empty() ? "Link this console first" : wiiAliveStatus();
+    return getDeviceToken().empty() ? "Link this console first" : wiiAliveStatus(wiiMode);
 }
 
 int32_t wiiStatusValueDisplay(void *, char *out, int32_t outSize) {
-    snprintf(out, static_cast<size_t>(outSize), "%s", wiiStatusText().c_str());
+    snprintf(out, static_cast<size_t>(outSize), "%s", wiiStatusText(false).c_str());
+    return 0;
+}
+
+int32_t wiiModeStatusValueDisplay(void *, char *out, int32_t outSize) {
+    snprintf(out, static_cast<size_t>(outSize), "%s", wiiStatusText(true).c_str());
     return 0;
 }
 
@@ -485,6 +493,10 @@ int32_t wiiLastGameValueDisplay(void *, char *out, int32_t outSize) {
 void wiiAliveChanged(ConfigItemBoolean *, bool enabled) {
     // Used from the next start of the console: the running system keeps what it has.
     WUPSStorageAPI::Store(WII_ALIVE_STORAGE_KEY, enabled);
+}
+
+void wiiModeAliveChanged(ConfigItemBoolean *, bool enabled) {
+    WUPSStorageAPI::Store(WII_MODE_STORAGE_KEY, enabled);
 }
 
 WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle rootHandle) {
@@ -507,6 +519,11 @@ WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle ro
         addCustomItem(wiiCat.getHandle(), "Last Wii game", wiiLastGameValueDisplay, nullptr, nullptr);
 #endif
         root.add(std::move(wiiCat));
+
+        auto wiiModeCat = WUPSConfigCategory::Create("Wii mode (RiftWii and USB loaders)");
+        wiiModeCat.add(WUPSConfigItemBoolean::Create(WII_MODE_STORAGE_KEY, "Notice when the console is turned off (restart after changing)", true, sWiiModeAlive, wiiModeAliveChanged));
+        addCustomItem(wiiModeCat.getHandle(), "Status", wiiModeStatusValueDisplay, nullptr, nullptr);
+        root.add(std::move(wiiModeCat));
     } catch (std::exception &e) {
         DEBUG_FUNCTION_LINE_ERR("Creating config menu failed: %s", e.what());
         return WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
@@ -543,6 +560,9 @@ INITIALIZE_PLUGIN() {
     if ((storageRes = WUPSStorageAPI::GetOrStoreDefault(WII_ALIVE_STORAGE_KEY, sWiiAlive, true)) != WUPS_STORAGE_ERROR_SUCCESS) {
         DEBUG_FUNCTION_LINE_ERR("GetOrStoreDefault failed: %s (%d)", WUPSStorageAPI_GetStatusStr(storageRes), storageRes);
     }
+    if ((storageRes = WUPSStorageAPI::GetOrStoreDefault(WII_MODE_STORAGE_KEY, sWiiModeAlive, true)) != WUPS_STORAGE_ERROR_SUCCESS) {
+        DEBUG_FUNCTION_LINE_ERR("GetOrStoreDefault failed: %s (%d)", WUPSStorageAPI_GetStatusStr(storageRes), storageRes);
+    }
     if ((storageRes = WUPSStorageAPI::SaveStorage()) != WUPS_STORAGE_ERROR_SUCCESS) {
         DEBUG_FUNCTION_LINE_ERR("SaveStorage failed: %s (%d)", WUPSStorageAPI_GetStatusStr(storageRes), storageRes);
     }
@@ -576,8 +596,8 @@ ON_APPLICATION_START() {
     sApp            = {};
     requestInFlight = false;
 
-    if (sWiiAlive && !getDeviceToken().empty()) {
-        prepareWiiAlive(getDeviceToken());
+    if ((sWiiAlive || sWiiModeAlive) && !getDeviceToken().empty()) {
+        prepareWiiAlive(getDeviceToken(), sWiiAlive, sWiiModeAlive);
     }
 
     startPresenceLoop();

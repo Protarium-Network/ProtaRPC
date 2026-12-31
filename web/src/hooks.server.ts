@@ -5,7 +5,7 @@ import { getEncryption } from '#lib/server/db/customTypes.ts';
 import { authSession, discordAccount, wiiU } from '#lib/server/db/schema.ts';
 import { and, eq, isNull } from 'drizzle-orm';
 import { hash } from '#lib/server/utils/link.ts';
-import { startPresenceClearer } from '#lib/server/presence.ts';
+import { isAliveId, startPresenceClearer } from '#lib/server/presence.ts';
 
 export const init: ServerInit = () => {
 	// Stop right away when APP_KEY is missing or wrong.
@@ -47,7 +47,11 @@ export const handle: Handle = async ({ event, resolve }) => {
 		if (row) {
 			event.locals.wiiU = { id: row.console.id, account: row.account };
 
-			await db.update(wiiU).set({ lastSeenAt: new Date() }).where(eq(wiiU.id, row.console.id));
+			const aliveId = event.request.headers.get('x-protarpc-alive');
+			await db
+				.update(wiiU)
+				.set({ lastSeenAt: new Date(), ...(isAliveId(aliveId) && { aliveId }) })
+				.where(eq(wiiU.id, row.console.id));
 		}
 	}
 

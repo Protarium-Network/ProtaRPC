@@ -1,0 +1,1 @@
+ALTER TABLE `wii_u` ADD `alive_id` text;

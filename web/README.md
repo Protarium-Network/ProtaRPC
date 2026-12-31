@@ -130,7 +130,8 @@ Wii U Menu, until Protag says that it ended, or for at most 3 hours.
 
 Wii games from the Wii U Menu report every 30 seconds that the console is still on (see `wiiu/alive`). They cannot use https, so
 this goes to `http://<Protag>/wii?alive=<ID>`, and Protag passes it on to `/api/protag`. After the first sign the status ends 1.5 to
-2 minutes after the last one. Without any sign it stays for at most 3 hours.
+2 minutes after the last one. This also works for games that RiftWii or a USB loader starts on a Wii U with
+the plugin: the console tells its ID before it goes into Wii mode. Without any sign it stays for at most 3 hours.
 
 ## Admin panel
 

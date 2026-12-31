@@ -4,7 +4,13 @@ import { and, eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db/index.ts';
 import { discordAccount, presenceSession } from '#lib/server/db/schema.ts';
-import { inOrder, isAliveId, keepWiiGame, publishActivity } from '#lib/server/presence.ts';
+import {
+	WII_TITLE_PREFIX,
+	inOrder,
+	isAliveId,
+	keepWiiGame,
+	publishActivity
+} from '#lib/server/presence.ts';
 import { buildWiiActivity } from '#lib/server/utils/DiscordActivity.ts';
 import { endDiscordHeadlessSession } from '#lib/server/utils/DiscordAuth.ts';
 
@@ -22,7 +28,7 @@ const isPicture = (url: unknown): url is string =>
 /**
  * A Protag server tells here which Wii game a player starts or has finished. RiftWii and USB
  * loaders report games to Protag, and the plugin does not run in Wii mode. It also passes on the
- * signs of life of Wii games that were started from the Wii U Menu.
+ * signs of life of Wii games on a Wii U.
  */
 export const POST: RequestHandler = async ({ request }) => {
 	if (!secret) error(404, 'Not found');
@@ -31,7 +37,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	const body = await request.json().catch(() => null);
 	const { alive, discordId, game, name, image, playing } = body ?? {};
 
-	// A Wii game from the Wii U Menu cannot use https, so its signs of life come through Protag.
+	// A Wii game cannot use https, so its signs of life come through Protag.
 	if (alive !== undefined) {
 		if (!isAliveId(alive)) error(400, 'Bad ID');
 		await keepWiiGame(alive);
@@ -56,7 +62,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	// Not everybody on Protag uses ProtaRPC.
 	if (!account) return new Response(null, { status: 204 });
 
-	const titleId = `WII-${game}`;
+	const titleId = WII_TITLE_PREFIX + game;
 
 	await inOrder(account.id, async () => {
 		if (playing) {

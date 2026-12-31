@@ -57,6 +57,13 @@
       "when": 1798668042819,
       "tag": "0007_wii_alive",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798680360884,
+      "tag": "0008_wii_mode_alive",
+      "breakpoints": true
     }
   ]
 }
