@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import { getIcon, putIcon } from '../storage';
-import { findSquare, hasSteamGrid } from './steamGrid';
+import { findSquares, hasSteamGrid } from './steamGrid';
 
 const ICON_SIZE = 512;
 const MAX_PICTURE_BYTES = 8_000_000;
@@ -24,14 +24,24 @@ function askLater(icon: string, delay: number) {
 
 const mayAsk = (icon: string) => (missing.get(icon) ?? 0) <= Date.now();
 
-let covers: Promise<Map<string, string>> | undefined;
+interface Cover {
+	system: string;
+	name: string;
+	year?: number;
+}
+
+let covers: Promise<Map<string, Cover>> | undefined;
 
 /** The sharp covers of libretro, by game ID. See scripts/wii-covers.mjs. */
 async function loadCovers() {
 	const { default: list } = await import('./wii-covers.json');
-	const byId = new Map<string, string>();
+	const byId = new Map<string, Cover>();
 	for (const [cover, ids] of Object.entries(list as Record<string, string>)) {
-		for (const id of ids.split(' ')) byId.set(id, cover);
+		const [system, name] = cover.split('/');
+		for (const entry of ids.split(' ')) {
+			const [id, year] = entry.split(':');
+			byId.set(id, { system, name, year: year ? Number(year) : undefined });
+		}
 	}
 	return byId;
 }
@@ -40,8 +50,7 @@ async function loadCovers() {
 export const wiiIconKey = (icon: string) => `wii/icons/${icon}.png`;
 const iconPath = (icon: string) => `/api/wii/icons/${icon}.png`;
 
-/** The cover of libretro of a game, as system/name. */
-async function findCover(game: string): Promise<string | undefined> {
+async function findCover(game: string): Promise<Cover | undefined> {
 	const byId = await (covers ??= loadCovers());
 	// The last letter is the region. A cover from another region is better than none.
 	const regions = ['P', 'E', 'J', 'K'].map((region) => game.slice(0, 3) + region);
@@ -70,9 +79,8 @@ async function getCoverUrls(game: string, disc: string | null): Promise<string[]
 	const cover = await findCover(game);
 	const urls: string[] = [];
 	if (cover) {
-		const [system, name] = cover.split('/');
-		const folder = `https://thumbnails.libretro.com/${encodeURIComponent(system)}/Named_Boxarts`;
-		urls.push(`${folder}/${encodeURIComponent(name)}.png`);
+		const folder = `https://thumbnails.libretro.com/${encodeURIComponent(cover.system)}/Named_Boxarts`;
+		urls.push(`${folder}/${encodeURIComponent(cover.name)}.png`);
 	}
 
 	// The picture that Protag chose is in the right language.
@@ -94,17 +102,31 @@ async function download(url: string, signal: AbortSignal): Promise<Uint8Array | 
 	throw new Error(`${url} answered ${response.status}`);
 }
 
+/** Some pictures have round corners, and then they do not fill the square. */
+async function fillsSquare(picture: Uint8Array): Promise<boolean> {
+	const { data, info } = await sharp(picture, { limitInputPixels: MAX_PIXELS })
+		.resize(64, 64, { fit: 'cover' })
+		.ensureAlpha()
+		.raw()
+		.toBuffer({ resolveWithObject: true });
+	const alpha = (x: number, y: number) => data[(y * info.width + x) * 4 + 3];
+	return [alpha(0, 0), alpha(63, 0), alpha(0, 63), alpha(63, 63)].every((value) => value > 200);
+}
+
 /** A picture that players made as a square, from SteamGridDB. */
 async function makeSquareIcon(game: string, name: string): Promise<Buffer | null> {
 	const signal = AbortSignal.timeout(TIMEOUT_MS);
 	const cover = await findCover(game);
-	const url = await findSquare([name, cover?.split('/')[1] ?? ''], signal);
-	const picture = url && (await download(url, signal));
-	if (!picture) return null;
-	return sharp(picture, { limitInputPixels: MAX_PIXELS })
-		.resize(ICON_SIZE, ICON_SIZE, { fit: 'cover' })
-		.png()
-		.toBuffer();
+	for (const url of await findSquares([name, cover?.name ?? ''], cover?.year, signal)) {
+		const picture = await download(url, signal);
+		if (!picture || !(await fillsSquare(picture))) continue;
+		return sharp(picture, { limitInputPixels: MAX_PIXELS })
+			.resize(ICON_SIZE, ICON_SIZE, { fit: 'cover' })
+			.flatten()
+			.png()
+			.toBuffer();
+	}
+	return null;
 }
 
 async function makeCoverIcon(game: string, disc: string | null): Promise<Buffer | null> {

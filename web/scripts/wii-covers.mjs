@@ -1,4 +1,5 @@
-// Makes src/lib/server/utils/wii-covers.json: which cover of libretro belongs to which game ID.
+// Makes src/lib/server/utils/wii-covers.json: which cover of libretro belongs to which game ID, and
+// the year of the game.
 // Run it again for new covers: node scripts/wii-covers.mjs
 import { writeFile } from 'node:fs/promises';
 
@@ -24,7 +25,8 @@ async function getGames(list) {
 	const text = await (await get(`${LISTS}/${encodeURI(list)}.dat`)).text();
 	return [...text.matchAll(/^game \(\r?\n([\s\S]*?)^\)/gm)].map(([, game]) => ({
 		name: /^\t(?:name|comment) "(.*)"\r?$/m.exec(game)?.[1] ?? '',
-		serial: /^\tserial "(.*)"\r?$/m.exec(game)?.[1] ?? ''
+		serial: /^\tserial "(.*)"\r?$/m.exec(game)?.[1] ?? '',
+		year: /^\treleaseyear (\d{4})\r?$/m.exec(game)?.[1]
 	}));
 }
 
@@ -33,6 +35,7 @@ const covers = {
 	'Nintendo - GameCube': await getCovers('Nintendo_-_GameCube')
 };
 const found = new Map();
+const years = new Map();
 
 for (const [list, system] of [
 	['redump/Nintendo - Wii', 'Nintendo - Wii'],
@@ -42,9 +45,13 @@ for (const [list, system] of [
 	['gametdb/Nintendo - Wii (Digital)', 'Nintendo - Wii'],
 	['no-intro/Nintendo - Wii (Digital)', 'Nintendo - Wii']
 ]) {
-	for (const { name, serial } of await getGames(list)) {
+	for (const { name, serial, year } of await getGames(list)) {
 		// RVL-RMCP-EUR is RMCP. The other lists have the ID itself.
 		const id = /(?:RVL|DOL)-([0-9A-Z]{4})-/.exec(serial)?.[1] ?? serial;
+		// The year of a Virtual Console game is not that of the game itself.
+		if (year && !list.includes('Digital')) {
+			for (const key of [id, id.slice(0, 4)]) if (!years.has(key)) years.set(key, year);
+		}
 		if (!/^[0-9A-Z]{4}(?:[0-9A-Z]{2})?$/.test(id) || found.has(id)) continue;
 		if (/\((?:Demo|Beta|Kiosk)/.test(name)) continue;
 
@@ -60,7 +67,8 @@ for (const [list, system] of [
 const result = {};
 for (const [id, cover] of [...found].sort(([a], [b]) => (a < b ? -1 : 1))) {
 	if (id.length === 6 && found.get(id.slice(0, 4)) === cover) continue;
-	(result[cover] ??= []).push(id);
+	const year = years.get(id);
+	(result[cover] ??= []).push(year ? `${id}:${year}` : id);
 }
 const lines = Object.entries(result).map(
 	([cover, ids]) => `\t${JSON.stringify(cover)}: ${JSON.stringify(ids.join(' '))}`

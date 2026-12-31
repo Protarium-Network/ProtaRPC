@@ -10,9 +10,7 @@ const FILTER = new URLSearchParams({
 	humor: 'false',
 	epilepsy: 'false'
 });
-// From the first GameCube until the last Wii games.
-const FIRST_RELEASE = Date.UTC(2001, 0) / 1000;
-const LAST_RELEASE = Date.UTC(2016, 0) / 1000;
+const MAX_CHOICES = 4;
 
 interface Game {
 	id: number;
@@ -44,22 +42,28 @@ export function plainName(name: string): string {
 		.replace(/^(?:the|a|an) /, '');
 }
 
-/** Only a game with exactly the same name, because a wrong game is worse than no picture. */
-export function chooseGame(games: Game[], name: string): Game | undefined {
+/**
+ * Only a game with exactly the same name, because a wrong game is worse than no picture. A later
+ * game can have the same name too. An earlier one is often the same game on another console.
+ */
+export function chooseGame(games: Game[], name: string, year?: number): Game | undefined {
 	const same = games.filter((game) => plainName(game.name) === plainName(name));
-	const inTime = ({ release_date: date }: Game) =>
-		!!date && date >= FIRST_RELEASE && date < LAST_RELEASE;
-	return same.find(inTime) ?? same[0];
+	if (!year) return same[0];
+
+	const yearOf = ({ release_date: date }: Game) =>
+		date ? new Date(date * 1000).getUTCFullYear() : 0;
+	return same.filter((game) => yearOf(game) <= year + 1).sort((a, b) => yearOf(b) - yearOf(a))[0];
 }
 
-/** The best square. The list is already in the order of the website. */
-export function chooseGrid(grids: Grid[]): Grid | undefined {
+/** The best squares first. The list is already in the order of the website. */
+export function chooseGrids(grids: Grid[]): Grid[] {
 	const squares = grids.filter(({ url, width, height }) => {
 		if (width !== height || !URL.canParse(url)) return false;
 		const { protocol, hostname } = new URL(url);
 		return protocol === 'https:' && hostname.endsWith('.steamgriddb.com');
 	});
-	return squares.find(({ language }) => language === 'en') ?? squares[0];
+	const isEnglish = ({ language }: Grid) => language === 'en';
+	return [...squares.filter(isEnglish), ...squares.filter((grid) => !isEnglish(grid))];
 }
 
 async function ask<T>(path: string, signal: AbortSignal): Promise<T[]> {
@@ -76,16 +80,20 @@ async function ask<T>(path: string, signal: AbortSignal): Promise<T[]> {
 	return Array.isArray(data) ? data : [];
 }
 
-/** The address of a square picture of a game, or null when there is none. */
-export async function findSquare(names: string[], signal: AbortSignal): Promise<string | null> {
+/** The addresses of some square pictures of a game, the best one first. */
+export async function findSquares(
+	names: string[],
+	year: number | undefined,
+	signal: AbortSignal
+): Promise<string[]> {
 	for (const name of new Map(names.map((name) => [plainName(name), name])).values()) {
 		const term = plainName(name);
 		if (!term) continue;
 		const games = await ask<Game>(`/search/autocomplete/${encodeURIComponent(term)}`, signal);
-		const game = chooseGame(games, name);
+		const game = chooseGame(games, name, year);
 		if (!game) continue;
-		const grid = chooseGrid(await ask<Grid>(`/grids/game/${game.id}?${FILTER}`, signal));
-		if (grid) return grid.url;
+		const grids = chooseGrids(await ask<Grid>(`/grids/game/${game.id}?${FILTER}`, signal));
+		if (grids.length) return grids.slice(0, MAX_CHOICES).map(({ url }) => url);
 	}
-	return null;
+	return [];
 }
