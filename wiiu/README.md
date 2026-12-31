@@ -41,7 +41,9 @@ that the console is still on. When that stops, the server ends the status after 
 - `alive/reload.c` does the same for Wii mode, for games that RiftWii or a USB loader starts. Every program there starts another IOS, so each
   one gives the code to the next. Nintendont in Wii mode is left alone.
 - In Wii mode it also tells which homebrew app runs, by its folder in `apps` or its title ID, or that it is the Wii Menu. Games are
-  recognised by the start of their interrupt code in memory, and then only the ID is sent.
+  recognised by the start of their interrupt code in memory. Of those that the Wii Menu starts the game ID is sent too.
+- IOS 9 to 22, which old Virtual Console games use, have all their modules in one image, so the code is put in there. IOS 9 looks
+  for the network settings in a place where a Wii U does not have them. It gets a copy of them in memory.
 - Every request has the ID in `X-ProtaRPC-Alive`: nothing announces that Wii mode is about to start.
 - It works together with [ProMote](https://github.com/yossariano/fakemote-wiiupro), which this method comes from.
 - It also works in GameCube games: Nintendont keeps the network of the Wii system software running.

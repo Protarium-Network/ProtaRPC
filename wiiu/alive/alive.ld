@@ -8,6 +8,7 @@ SECTIONS {
     . = BASE + 0x2000;
     .data : { *(.data.config) *(.data*) . = ALIGN(32); data_end = .; }
     .bss (NOLOAD) : { *(.bss*) *(COMMON) *(.stack) . = ALIGN(32); bss_end = .; }
+    settings = BASE + 0x8000;
     ASSERT(text_end <= BASE + 0x2000, "too much code")
     ASSERT(bss_end <= BASE + 0x5000, "too much data")
 }

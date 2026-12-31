@@ -13,6 +13,9 @@
  * With ProMote in an image already, this goes around it: ProMote is called first each time, and
  * its own words stay as they are. An image that is not as expected is left alone; then it ends there.
  *
+ * IOS 9 to 22 are older and have all their modules in one image. In those, alive.c and this code are
+ * put in the image itself (give_old), as insert.c does for games from the Wii U Menu.
+ *
  * The code does not depend on its address. */
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -28,6 +31,10 @@ typedef unsigned char u8;
 #define MODE_AT 0x100u /* in the struct config of alive.c, where its data begins */
 #define MODE_LOADER 2 /* followed by the IOS and the count */
 #define PROCESS 4 /* as insert.c has it */
+#define OLD_POOL 0x134C0000u
+#define OLD_ROOM 0xA000u /* and "settings" of alive.c, behind this code */
+#define OLD_POOL_AT 0xFFFF0C10u
+#define OLD_OFF_AT 0xFFFF12B0u
 
 struct state {
     u32 magic;
@@ -43,13 +50,37 @@ struct promote {
     u32 magic, count, pool_fn, off_fn, hist[8], read_fn;
 };
 struct layout { u32 pool_at, pool_fn, off_at, off_fn, read_at, read_fn, map_fn, mirror_fn; };
-struct entries { u32 pool, reload, read; struct layout layouts[3]; };
+struct entries { u32 pool, reload, read, payload; struct layout layouts[3]; };
 
-/* As build.sh packs it */
+/* As build.sh packs it. Behind the body is which of its words are addresses, "moves" of them */
 struct payload {
-    u32 base, text_len, data_len, data_mem, stack;
+    u32 base, text_len, data_len, data_mem, stack, moves;
     u32 body[];
 };
+struct ph { u32 type, off, va, pa, fsz, msz, flags, align; };
+
+/* alive.c, made for the address base */
+static void put(u32 *text, u32 *data, const struct payload *p, u32 base, u32 version, u32 count)
+{
+    const u32 words = p->text_len / 4, all = words + p->data_len / 4;
+    const unsigned short *move = (const unsigned short *)(p->body + all), *const end = move + p->moves;
+    u32 i, value;
+
+    for (i = 0; i < all; i++) {
+        value = p->body[i];
+        if (move < end && *move == i) {
+            value += base - p->base;
+            move++;
+        }
+        if (i < words)
+            text[i] = value;
+        else
+            data[i - words] = value;
+    }
+    data[MODE_AT / 4] = MODE_LOADER;
+    data[MODE_AT / 4 + 1] = version >> 16;
+    data[MODE_AT / 4 + 2] = count;
+}
 
 static int is_nintendont(const u32 *at, u32 size, u32 version)
 {
@@ -66,6 +97,97 @@ static int between(u32 value, u32 from, u32 to)
     return value >= from && value < to;
 }
 
+/* An image with all modules in it. Three segments are added, in memory taken off the end of the pool:
+ * code and data of alive.c, and this code; and a thread, at the end of the kernel's list */
+static void give_old(u32 *image, u32 *elf, u32 n, u32 version, const struct state *me, const struct entries *in,
+                     u32 size)
+{
+    const u32 base = OLD_POOL + POOL_SIZE - OLD_ROOM;
+    const struct payload *p = (const struct payload *)((const u8 *)me + in->payload);
+    const u32 thread[10] = {0xB, PROCESS, 9, base, 0x7D, 0x20, 0x7E, 0x1000, 0x7F, p->stack + base - p->base};
+    struct ph *ph = (struct ph *)(elf + 13);
+    struct state *next;
+    u32 *kern = 0, *mapping = 0, *note, *to, *w;
+    u32 i, k, notes, list, len, end, text, data, home;
+
+    if (n < 4 || n > 100 || ph[0].type != 6 || ph[1].type != 4 || ph[2].type != 1 || ph[2].va != OLD_POOL ||
+        ph[2].pa != OLD_POOL || ph[2].msz != POOL_SIZE || ph[2].off != 0x34 || ph[0].off != 0x34 ||
+        ph[0].va != OLD_POOL || ph[0].fsz != 32 * n || ph[1].off != 0x34 + 32 * n || ph[2].fsz != 32 * n + ph[1].fsz)
+        return;
+    for (i = 3; i < n; i++) {
+        /* The headers grow by three, and our memory has to be free */
+        if ((ph[i].fsz && ph[i].off < 0x34 + 32 * (n + 3)) || (ph[i].off & 3) ||
+            (ph[i].pa < base + OLD_ROOM && ph[i].pa + ph[i].msz > base))
+            return;
+        if (ph[i].va < KERNEL)
+            continue;
+        w = elf + ph[i].off / 4;
+        if (ph[i].va == KERNEL && ph[i].fsz >= 0x7000)
+            kern = w;
+        /* The pool in the table of mappings: exactly one */
+        for (k = 0; k + 6 <= ph[i].fsz / 4; k++) {
+            if (w[k] != OLD_POOL || w[k + 1] != OLD_POOL || w[k + 2] != POOL_SIZE || w[k + 3] != 15 || w[k + 4] != 3)
+                continue;
+            if (mapping)
+                return;
+            mapping = &w[k + 2];
+        }
+    }
+    note = elf + ph[1].off / 4;
+    notes = ph[1].fsz;
+    if (!kern || !mapping || notes > 0x800)
+        return;
+    for (k = 12; k < notes; k += 40)
+        ;
+    if (k != notes || note[0] || note[1] != notes - 12 || note[2] != 6)
+        return;
+    /* "pool(OLD_POOL, 0xC0 << 12)", and "MMU off" of IOS 9 or of 12 to 22 */
+    w = kern + (OLD_POOL_AT - KERNEL) / 4;
+    to = kern + (OLD_OFF_AT - KERNEL) / 4;
+    if (w[0] != 0xD3D321C0 || w[1] != 0x4C500309 || w[2] != 0x484347A0 || (*to != 0xFFFF1F68 && *to != 0xFFFF1F88))
+        return;
+
+    list = (image[2] + 31) & ~31u;
+    len = 32 * (n + 3) + notes + 40;
+    text = (list + len + 31) & ~31u;
+    data = text + p->text_len;
+    home = data + p->data_len;
+    end = home + size;
+    /* From here on it is done */
+    w[0] = 0xD3D32100 | (POOL_SIZE - OLD_ROOM) >> 12;
+    *mapping = POOL_SIZE - OLD_ROOM;
+    put(elf + text / 4, elf + data / 4, p, base, version, me->count + 1);
+    next = (struct state *)(elf + home / 4);
+    for (i = 0; i < size / 4; i++)
+        ((u32 *)next)[i] = ((const u32 *)me)[i];
+    next->home = base + HOME_AT;
+    next->off_fn = *to;
+    next->version = version;
+    next->count = me->count + 1;
+    next->skip = next->done = next->failed = 0;
+    *to = next->home + in->reload;
+
+    to = elf + (list + 32 * (n + 3)) / 4;
+    for (i = 0; i < notes / 4; i++)
+        *to++ = note[i];
+    for (i = 0; i < 10; i++)
+        *to++ = thread[i];
+    elf[(list + 32 * (n + 3)) / 4 + 1] += 40;
+    ph[n] = (struct ph){1, text, base, base, p->text_len, p->text_len, 0xF00005, 4};
+    ph[n + 1] = (struct ph){1, data, base + 0x2000, base + 0x2000, p->data_len, p->data_mem, 0xF00006, 4};
+    ph[n + 2] = (struct ph){1, home, base + HOME_AT, base + HOME_AT, size, OLD_ROOM - HOME_AT, 0xF00006, 4};
+    ph[0].off = ph[2].off = list;
+    ph[0].fsz = ph[0].msz = 32 * (n + 3);
+    ph[1].off = list + 32 * (n + 3);
+    ph[1].va = ph[1].pa = OLD_POOL + 32 * (n + 3);
+    ph[1].fsz = ph[1].msz = notes + 40;
+    ph[2].fsz = len;
+    elf[11] += 3 << 16;
+    image[2] = end;
+    for (i = 0; i < 8 * (n + 3); i++)
+        elf[list / 4 + i] = elf[13 + i];
+}
+
 void give_hook(u32 *image, u32 version, const struct state *me, const struct entries *in, u32 size)
 {
     const struct layout *l = in->layouts;
@@ -78,8 +200,13 @@ void give_hook(u32 *image, u32 version, const struct state *me, const struct ent
         return;
     elf = (u32 *)((u8 *)image + image[0] + image[1]);
     n = elf[11] >> 16;
-    if (elf[0] != 0x7F454C46 || elf[7] != 0x34 || n > 32)
+    if (elf[0] != 0x7F454C46 || elf[7] != 0x34)
         return;
+    if (n > 32) {
+        if (version)
+            give_old(image, elf, n, version, me, in, size);
+        return;
+    }
     for (i = 0, ph = elf + 13; i < n; i++, ph += 8) {
         if (ph[0] != 1)
             continue;
@@ -178,32 +305,20 @@ static int mirror(const struct state *s, u32 at, u32 len, u32 access)
 static u32 start(const struct state *s, const struct payload *p, u32 *note)
 {
     const u32 base = s->home - HOME_AT;
-    const u32 thread[10] = {0xB, PROCESS, 9, base, 0x7D, 0x20, 0x7E, 0x1000, 0x7F, 0};
-    u32 i, *to;
+    const u32 thread[10] = {0xB, PROCESS, 9, base, 0x7D, 0x20, 0x7E, 0x1000, 0x7F, p->stack + base - p->base};
+    u32 i;
 
-    /* There are two builds of alive.c, for the two places */
-    if (p->base != base)
-        p = (const struct payload *)((const u8 *)p->body + p->text_len + p->data_len);
-    if (p->base != base)
-        return 1;
     if (map(s, base, p->text_len, 3) || map(s, base + 0x2000, p->data_mem, 3))
         return 2;
-    to = (u32 *)base;
-    for (i = 0; i < p->text_len / 4; i++)
-        to[i] = p->body[i];
-    to = (u32 *)(base + 0x2000);
     for (i = 0; i < p->data_mem / 4; i++)
-        to[i] = i < p->data_len / 4 ? p->body[p->text_len / 4 + i] : 0;
-    to[MODE_AT / 4] = MODE_LOADER;
-    to[MODE_AT / 4 + 1] = s->version >> 16;
-    to[MODE_AT / 4 + 2] = s->count;
+        ((u32 *)(base + 0x2000))[i] = 0;
+    put((u32 *)base, (u32 *)(base + 0x2000), p, base, s->version, s->count);
     clean(base, p->text_len);
     clean(base + 0x2000, p->data_mem);
     if (map(s, base, p->text_len, 2) || mirror(s, base, p->text_len, 2) || mirror(s, base + 0x2000, p->data_mem, 3))
         return 3;
     for (i = 0; i < 10; i++)
         note[13 + i] = thread[i];
-    note[22] = p->stack;
     note[1] = 0x50;
     return 0;
 }

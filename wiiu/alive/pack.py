@@ -3,7 +3,7 @@
 import struct
 import sys
 
-out, header = sys.argv[1:3]
+out = sys.argv[1]
 read = lambda name: open(f'{out}/{name}', 'rb').read()
 
 
@@ -29,9 +29,34 @@ def with_alive(name):
     return code, before, configs, at
 
 
+def once():
+    """alive.c once, and a list of the words in it that are addresses: where both builds differ"""
+    base, other = 0x139A8000, 0x13968000
+    s, t = symbols(f'alive-0x{base:08X}'), symbols(f'alive-0x{other:08X}')
+    text, data = (read(f'alive-0x{base:08X}.{part}') for part in ('text', 'data'))
+    body, moved = (read(f'alive-0x{b:08X}.text') + read(f'alive-0x{b:08X}.data') for b in (base, other))
+    assert s['_start'] == base and len(text) % 32 == 0 and len(data) % 32 == 0 and len(body) == len(moved)
+    assert data.startswith(b'PRPCALIV') and s['config'] == base + 0x2000
+    assert all(t[name] - other == s[name] - base for name in ('_start', 'config', 'bss_end', 'stack_top'))
+    moves = []
+    for i, (a, b) in enumerate(zip(*(struct.unpack(f'>{len(x) // 4}I', x) for x in (body, moved)))):
+        if a != b:
+            assert a - b == base - other and base <= a < base + 0xA000
+            moves.append(i)
+    head = struct.pack('>6I', base, len(text), len(data), s['bss_end'] - base - 0x2000, s['stack_top'], len(moves))
+    return head + body + struct.pack(f'>{len(moves)}H', *moves), len(head) + len(text)
+
+
+if len(sys.argv) == 2:  # only its size, which reload.ld needs
+    print(len(once()[0]))
+    sys.exit()
+header = sys.argv[2]
 game, game_before, game_configs, at = with_alive('insert')
 assert at['INSERT_SIZE'] == len(read('insert.bin'))
-wii, wii_before, wii_configs, wii_at = with_alive('reload')
+wii, wii_at = read('reload.bin'), symbols('reload')
+wii_before, wii_configs = wii_at['before'] - 0x01200000, [len(wii) + once()[1]]
+assert wii[wii_before:wii_before + 4] == bytes(4)
+wii += once()[0]
 assert wii_at['PAYLOAD_AT'] == len(read('reload.bin')) and 0 <= wii_at['INSERT_SIZE'] - len(wii) < 32
 wii += bytes(wii_at['INSERT_SIZE'] - len(wii))
 boot, boot_wii, at = read('boot.bin'), read('boot-wii.bin'), symbols('boot')
@@ -48,7 +73,8 @@ def array(name, data):
 with open(header, 'w', newline='\n') as f:
     f.write('// SPDX-License-Identifier: GPL-2.0-or-later\n// Made by alive/build.sh from the sources there. Do not edit.\n#pragma once\n#include <cstdint>\n\n')
     for name, before, configs in (('ALIVE', game_before, game_configs), ('RELOAD', wii_before, wii_configs)):
-        f.write(f'constexpr uint32_t {name}_BEFORE    = {before};\nconstexpr uint32_t {name}_CONFIGS[] = {{{configs[0]}, {configs[1]}}};\n')
+        places = ', '.join(map(str, configs))
+        f.write(f'constexpr uint32_t {name}_BEFORE    = {before};\nconstexpr uint32_t {name}_CONFIGS[] = {{{places}}};\n')
     f.write(f'constexpr uint32_t RELOAD_ENTRY = {wii_at["boot_entry"] - 0x01200000:#x};\n')
     for name in ('boot_a', 'boot_b', 'boot_c'):
         f.write(f'constexpr uint32_t {name.upper()} = {at[name] - 0xFFFF64E4:#x};\n')

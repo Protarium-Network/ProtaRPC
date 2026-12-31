@@ -17,10 +17,9 @@ $T-gcc $F -T insert.ld insert.S insert.c -o "$O/insert.elf"
 $T-objcopy -O binary "$O/insert.elf" "$O/insert.bin"
 $T-nm "$O/insert.elf" > "$O/insert.sym"
 # For Wii mode: this one has alive.c with it, so its size has to be known
-size=0
-for f in "$O"/alive-0x*.text "$O"/alive-0x*.data; do size=$((size + $(wc -c < "$f"))); done
+size=$(python pack.py "$O")
 # (armv5t: no instructions for two words at once, the stack may not be aligned for them)
-$T-gcc $F -mcpu=arm10tdmi -T reload.ld -Wl,--defsym=PAYLOAD_SIZE=$(((size + 40 + 31) / 32 * 32)) reload.S reload.c -o "$O/reload.elf"
+$T-gcc $F -mcpu=arm10tdmi -T reload.ld -Wl,--defsym=PAYLOAD_SIZE=$(((size + 31) / 32 * 32)) reload.S reload.c -o "$O/reload.elf"
 $T-objcopy -O binary "$O/reload.elf" "$O/reload.bin"
 $T-nm "$O/reload.elf" > "$O/reload.sym"
 # The boot programs of games from the Wii U Menu, and of Wii mode

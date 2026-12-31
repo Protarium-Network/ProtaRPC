@@ -30,6 +30,7 @@ int os_queue_create(void *buffer, int count);
 int os_queue_receive(int queue, u32 *message, int flags);
 int os_open(const char *path, int mode);
 int os_close(int fd);
+int os_read(int fd, void *data, u32 size);
 int os_ioctl(int fd, u32 command, const void *in, u32 in_size, void *out, u32 out_size);
 void os_sync_before_read(const void *data, u32 size);
 int os_ioctlv(int fd, u32 command, u32 in_count, u32 out_count, void *vectors);
@@ -159,12 +160,56 @@ static int start_kd(void)
     return state;
 }
 
+/* IOS 9 only knows the first place where the settings of the network were kept. On a Wii U they are
+ * only in the later one, and then it does without a network. It can also be given settings: that is
+ * in its memory, no file is changed. Newer ones look in both places.
+ * settings is in alive.ld, and only there in the old IOSes (give_old in reload.c) */
+#define SETTINGS_SIZE 0x1B5C
+extern u8 settings[];
+
+static int give_settings(void)
+{
+    int fd, ncd, got;
+
+    if (config.mode != MODE_LOADER || config.ios != 9)
+        return 1;
+    ncd = os_open("/dev/net/ncd/manage", 0);
+    if (ncd < 0)
+        return ncd;
+    vectors[0].data = answer;
+    vectors[0].size = 32;
+    got = os_ioctlv(ncd, 7, 0, 1, vectors); /* its state: 2 is that there are no settings to use */
+    if (got || ((u32 *)answer)[1] != 2) {
+        os_close(ncd);
+        return 1;
+    }
+    got = fd = os_open("/shared2/sys/net/02/config.dat", 1);
+    if (fd >= 0) {
+        got = os_read(fd, settings, SETTINGS_SIZE);
+        os_close(fd);
+    }
+    if (got == SETTINGS_SIZE) {
+        for (u32 i = 0; i < 3; i++)
+            settings[8 + 0x91C * i] &= ~8; /* it refuses settings with this flag */
+        vectors[0].data = settings;
+        vectors[0].size = SETTINGS_SIZE;
+        vectors[1].data = answer;
+        vectors[1].size = 32;
+        got = os_ioctlv(ncd, 4, 1, 1, vectors);
+        if (!got)
+            got = *(int *)answer;
+    }
+    os_close(ncd);
+    return got;
+}
+
 /* hurry: keep everything open, as it may not open a second time */
 static int start_network(int hurry)
 {
     int tries;
 
     trying(STEP_KD);
+    give_settings();
     if (kd < 0)
         kd = os_open("/dev/net/kd/request", 0);
     result = kd;

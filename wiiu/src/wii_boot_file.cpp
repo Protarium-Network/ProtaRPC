@@ -33,7 +33,7 @@ namespace {
         } calls[3];
         Words boot, blob;
         uint32_t entry, before; // in the blob
-        const uint32_t (&configs)[2];
+        Words configs;
     };
     const Target GAME = {
             {0xd0, 0xf3, 0x00, 0x94, 0x23, 0x21, 0xa3, 0x61, 0xe8, 0x50, 0x90, 0xd2, 0x55, 0x44, 0x8c, 0xb5, 0x65, 0xb0, 0xa9, 0x67},
@@ -47,7 +47,7 @@ namespace {
             {ALIVE_BLOB, std::size(ALIVE_BLOB)},
             0,
             ALIVE_BEFORE,
-            ALIVE_CONFIGS,
+            {ALIVE_CONFIGS, std::size(ALIVE_CONFIGS)},
     };
     const Target WII_MODE = {
             {0x07, 0xd8, 0x60, 0xa3, 0xdb, 0xe2, 0xa6, 0x73, 0x70, 0x7b, 0xde, 0x04, 0x40, 0xea, 0x10, 0xdb, 0x78, 0x28, 0xb1, 0x1f},
@@ -61,7 +61,7 @@ namespace {
             {RELOAD_BLOB, std::size(RELOAD_BLOB)},
             RELOAD_ENTRY,
             RELOAD_BEFORE,
-            RELOAD_CONFIGS,
+            {RELOAD_CONFIGS, std::size(RELOAD_CONFIGS)},
     };
 
     uint32_t get32(const uint8_t *p) {
@@ -329,7 +329,8 @@ namespace {
         }
         // Theirs is called first.
         put32(ours + target.before, words ? get32(info + 8) : 0);
-        for (const uint32_t at : target.configs) {
+        for (size_t i = 0; i < target.configs.size; i++) {
+            const uint32_t at = target.configs.data[i];
             memcpy(ours + at + 8, config.host.c_str(), config.host.size() + 1);
             memcpy(ours + at + 64, config.request.c_str(), config.request.size() + 1);
         }
