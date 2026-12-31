@@ -13,6 +13,7 @@ import {
 } from '#lib/server/presence.ts';
 import { buildWiiActivity } from '#lib/server/utils/DiscordActivity.ts';
 import { endDiscordHeadlessSession } from '#lib/server/utils/DiscordAuth.ts';
+import { getWiiIcon } from '#lib/server/utils/wiiIcon.ts';
 
 const secret = process.env.PROTAG_SECRET ?? '';
 if (secret && secret.length < 16) throw new Error('PROTAG_SECRET needs at least 16 characters');
@@ -66,7 +67,9 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	await inOrder(account.id, async () => {
 		if (playing) {
-			const activity = buildWiiActivity(name.trim().slice(0, 128), isPicture(image) ? image : null);
+			const disc = isPicture(image) ? image : null;
+			const icon = await getWiiIcon(game, disc);
+			const activity = buildWiiActivity(name.trim().slice(0, 128), icon ?? disc);
 			await publishActivity(account.id, titleId, activity, { aliveId: null });
 			return;
 		}
