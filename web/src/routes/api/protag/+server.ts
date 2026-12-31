@@ -10,6 +10,7 @@ import {
 	isAliveId,
 	keepWiiApp,
 	keepWiiGame,
+	keepWiiGameById,
 	publishActivity
 } from '#lib/server/presence.ts';
 import { buildWiiActivity } from '#lib/server/utils/DiscordActivity.ts';
@@ -25,9 +26,19 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest();
 const isProtag = (request: Request) =>
 	timingSafeEqual(sha256(request.headers.get('authorization') ?? ''), sha256(`Bearer ${secret}`));
 
+const isGameId = (game: unknown): game is string =>
+	typeof game === 'string' && /^[0-9A-Z]{4,6}$/.test(game);
+const isName = (name: unknown): name is string => typeof name === 'string' && !!name.trim();
+
 /** Only GameTDB, because Discord and the website load the picture from there. */
 const isPicture = (url: unknown): url is string =>
 	typeof url === 'string' && /^https:\/\/art\.gametdb\.com\/[\w./-]{1,100}$/.test(url);
+
+async function buildGameActivity(game: string, name: string, image: unknown) {
+	const disc = isPicture(image) ? image : null;
+	const icon = await getWiiIcon(game, name, disc);
+	return buildWiiActivity(name.trim().slice(0, 128), icon ?? disc);
+}
 
 async function showWiiApp(alive: string, sent: string) {
 	const { key, app } = await findWiiApp(sent);
@@ -55,7 +66,9 @@ export const POST: RequestHandler = async ({ request }) => {
 	// A Wii game cannot use https, so its signs of life come through Protag.
 	if (alive !== undefined) {
 		if (!isAliveId(alive)) error(400, 'Bad ID');
-		if (app === undefined) await keepWiiGame(alive);
+		if (isGameId(game) && isName(name)) {
+			await keepWiiGameById(alive, game, () => buildGameActivity(game, name, image));
+		} else if (app === undefined) await keepWiiGame(alive);
 		else if (isWiiApp(app)) await showWiiApp(alive, app);
 		else error(400, 'Bad app');
 		return new Response(null, { status: 204 });
@@ -63,10 +76,9 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	if (
 		typeof discordId !== 'string' ||
-		typeof game !== 'string' ||
-		!/^[0-9A-Z]{4,6}$/.test(game) ||
+		!isGameId(game) ||
 		typeof playing !== 'boolean' ||
-		(playing && (typeof name !== 'string' || !name.trim()))
+		(playing && !isName(name))
 	) {
 		error(400, 'Bad game');
 	}
@@ -83,9 +95,7 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	await inOrder(account.id, async () => {
 		if (playing) {
-			const disc = isPicture(image) ? image : null;
-			const icon = await getWiiIcon(game, name, disc);
-			const activity = buildWiiActivity(name.trim().slice(0, 128), icon ?? disc);
+			const activity = await buildGameActivity(game, name, image);
 			await publishActivity(account.id, titleId, activity, { aliveId: null });
 			return;
 		}
