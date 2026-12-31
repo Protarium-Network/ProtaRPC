@@ -340,9 +340,10 @@ int main(void)
             step = report();
         log_step(step, result);
         if (step != STEP_DONE) {
-            /* A game may have stopped the network, so begin again */
+            /* A game may have stopped the network, so begin again. With a GameCube game the
+             * connection stays open, as it may not open a second time */
             online = 0;
-            if (net >= 0 && !(hurry && step == STEP_ADDRESS)) {
+            if (net >= 0 && !hurry) {
                 os_close(net);
                 net = -1;
             }
