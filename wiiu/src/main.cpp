@@ -2,6 +2,7 @@
 #include "homebrew.h"
 #include "utils/logger.h"
 #include "wii_alive.h"
+#include <coreinit/filesystem.h>
 #include <coreinit/memdefaultheap.h>
 #include <coreinit/thread.h>
 #include <coreinit/title.h>
@@ -197,6 +198,9 @@ RunningApp sApp;
     The system apps at the bottom of the Wii U Menu and the HOME Menu run in a process of their own, on top of the
     Wii U Menu or a game. That one goes on in the background, and tells the server what is in front of it.
 **/
+// Notifications are a part of the HOME Menu instead of a process, so this is only a number of our own.
+constexpr uint32_t NOTIFICATIONS = 100;
+
 std::atomic<uint32_t> sFrontProcess{0};
 std::atomic<uint32_t> sFrontSince{0}; // in seconds
 std::atomic<bool> sInBackground{false};
@@ -221,6 +225,8 @@ uint64_t frontTitle() {
             return 0x000500301001610A;
         case SYSAPP_PFID_DOWNLOAD_MANAGEMENT:
             return 0x000500301001810A;
+        case NOTIFICATIONS:
+            return 0x000500101004D100;
         default:
             return 0;
     }
@@ -764,3 +770,15 @@ DECL_FUNCTION(int32_t, OSSendAppSwitchRequest, uint32_t process, void *args, uin
     return real_OSSendAppSwitchRequest(process, args, size, a, b, c);
 }
 WUPS_MUST_REPLACE_FOR_PROCESS(OSSendAppSwitchRequest, WUPS_LOADER_LIBRARY_COREINIT, OSSendAppSwitchRequest, WUPS_FP_TARGET_PROCESS_ALL);
+
+/** The HOME Menu loads another package when it shows the notifications, and its own again afterwards. **/
+DECL_FUNCTION(int32_t, FSOpenFileAsync, FSClient *client, FSCmdBlock *block, const char *path, const char *mode, FSFileHandle *handle,
+              FSErrorFlag errors, FSAsyncData *async) {
+    if (path && strstr(path, "/Package/Inf")) {
+        sFrontProcess = NOTIFICATIONS;
+    } else if (path && sFrontProcess == NOTIFICATIONS && strstr(path, "/Package/Hbm")) {
+        sFrontProcess = 0;
+    }
+    return real_FSOpenFileAsync(client, block, path, mode, handle, errors, async);
+}
+WUPS_MUST_REPLACE_FOR_PROCESS(FSOpenFileAsync, WUPS_LOADER_LIBRARY_COREINIT, FSOpenFileAsync, WUPS_FP_TARGET_PROCESS_HOME_MENU);
