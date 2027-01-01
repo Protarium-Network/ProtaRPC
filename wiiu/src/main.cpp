@@ -1,5 +1,6 @@
 #include "notifications/notification_defines.h"
 #include "homebrew.h"
+#include "update.h"
 #include "utils/logger.h"
 #include "wii_alive.h"
 #include <coreinit/filesystem.h>
@@ -28,15 +29,19 @@
     Mandatory plugin information.
     If not set correctly, the loader will refuse to use the plugin.
 **/
+// The updater compares this with the tag of the latest release.
+#define PLUGIN_VERSION "v1.8.0"
+
 WUPS_PLUGIN_NAME("ProtaRPC");
 WUPS_PLUGIN_DESCRIPTION("Shows your Wii U games and homebrew on Discord");
-WUPS_PLUGIN_VERSION("v1.7.0");
+WUPS_PLUGIN_VERSION(PLUGIN_VERSION);
 WUPS_PLUGIN_AUTHOR("Protarium Network");
 WUPS_PLUGIN_LICENSE("GPLv2");
 
 #define TOKEN_STORAGE_KEY                 "deviceToken"
 #define WII_ALIVE_STORAGE_KEY             "wiiAlive"
 #define WII_MODE_STORAGE_KEY              "wiiModeAlive"
+#define AUTO_UPDATE_STORAGE_KEY           "autoUpdate"
 
 /**
     All of this defines can be used in ANY file.
@@ -49,12 +54,17 @@ WUPS_USE_STORAGE("protarpc"); // Unique id for the storage api
 // Set with `make SERVER_URL=https://...`
 constexpr const char *SERVER_URL = PROTARPC_SERVER_URL;
 constexpr int PRESENCE_INTERVAL_SECONDS = 30;
+constexpr int UPDATE_AFTER_SECONDS      = 15;
 
 bool curlIsReady = false;
 
 // Whether Wii games tell the server that the console is still on: from the Wii U Menu, and in Wii mode.
 bool sWiiAlive     = true;
 bool sWiiModeAlive = true;
+
+bool sAutoUpdate = true;
+
+std::atomic<bool> sMenuOpen{false};
 
 enum class LinkState : uint32_t {
     Unlinked = 0,
@@ -361,7 +371,24 @@ bool sendPresenceNow() {
     return true;
 }
 
+void startUpdate(bool askedByUser) {
+    const auto update = [](int asked, void *) {
+        runUpdate(asked != 0);
+        return 0;
+    };
+    // On this core it also goes on when the HOME Menu opens.
+    if (curlIsReady) {
+        startOnBackgroundCore(update, askedByUser);
+    }
+}
+
+bool isWiiUMenu() {
+    // The fourth digit from the end is the region.
+    return (OSGetTitleID() & ~0xF00ull) == 0x0005001010040000;
+}
+
 void presenceLoop(uint32_t generation) {
+    int menuSeconds = 0;
     int elapsed    = PRESENCE_INTERVAL_SECONDS;
     uint64_t front = frontTitle();
 
@@ -379,6 +406,16 @@ void presenceLoop(uint32_t generation) {
             showWiiAliveTest();
         }
 #endif
+
+        // Only in the Wii U Menu, so that no game has to share the network and the SD card.
+        if (sAutoUpdate && !sInBackground && menuSeconds < UPDATE_AFTER_SECONDS && isWiiUMenu() &&
+            ++menuSeconds == UPDATE_AFTER_SECONDS && needsUpdateCheck()) {
+            startUpdate(false);
+        }
+
+        if (!sInBackground && !sMenuOpen) {
+            showUpdateNotice();
+        }
 
         // From the HOME Menu another app can open while this one stays in the background.
         if (const uint64_t now = frontTitle(); now != front) {
@@ -575,6 +612,27 @@ void addCustomItem(WUPSConfigCategoryHandle catHandle, const char *displayName,
     }
 }
 
+int32_t versionValueDisplay(void *, char *out, int32_t outSize) {
+    snprintf(out, static_cast<size_t>(outSize), "%s", PLUGIN_VERSION);
+    return 0;
+}
+
+int32_t updateValueDisplay(void *, char *out, int32_t outSize) {
+    snprintf(out, static_cast<size_t>(outSize), "%s", updateStatus().c_str());
+    return 0;
+}
+
+void updateItemInput(void *, WUPSConfigSimplePadData input) {
+    if (static_cast<uint32_t>(input.buttons_d) & static_cast<uint32_t>(WUPS_CONFIG_BUTTON_A)) {
+        startUpdate(true);
+    }
+}
+
+void autoUpdateChanged(ConfigItemBoolean *, bool enabled) {
+    sAutoUpdate = enabled;
+    WUPSStorageAPI::Store(AUTO_UPDATE_STORAGE_KEY, enabled);
+}
+
 std::string wiiStatusText(bool wiiMode) {
     if (!(wiiMode ? sWiiModeAlive : sWiiAlive)) {
         return "Off";
@@ -609,6 +667,8 @@ void wiiModeAliveChanged(ConfigItemBoolean *, bool enabled) {
 }
 
 WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle rootHandle) {
+    sMenuOpen = true;
+
     // To use the C++ API, we create new WUPSConfigCategory from the root handle!
     WUPSConfigCategory root = WUPSConfigCategory(rootHandle);
 
@@ -633,6 +693,14 @@ WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle ro
         wiiModeCat.add(WUPSConfigItemBoolean::Create(WII_MODE_STORAGE_KEY, "Show homebrew, notice when turned off (restart after changing)", true, sWiiModeAlive, wiiModeAliveChanged));
         addCustomItem(wiiModeCat.getHandle(), "Status", wiiModeStatusValueDisplay, nullptr, nullptr);
         root.add(std::move(wiiModeCat));
+
+        auto updateCat = WUPSConfigCategory::Create("Updates");
+        addCustomItem(updateCat.getHandle(), "Version", versionValueDisplay, nullptr, nullptr);
+        if (hasUpdates()) {
+            updateCat.add(WUPSConfigItemBoolean::Create(AUTO_UPDATE_STORAGE_KEY, "Install new versions automatically", true, sAutoUpdate, autoUpdateChanged));
+            addCustomItem(updateCat.getHandle(), "Check now (press A)", updateValueDisplay, nullptr, updateItemInput);
+        }
+        root.add(std::move(updateCat));
     } catch (std::exception &e) {
         DEBUG_FUNCTION_LINE_ERR("Creating config menu failed: %s", e.what());
         return WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
@@ -642,6 +710,7 @@ WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle ro
 }
 
 void ConfigMenuClosedCallback() {
+    sMenuOpen = false;
     WUPSStorageAPI::SaveStorage();
 }
 
@@ -655,6 +724,7 @@ INITIALIZE_PLUGIN() {
 
     NotificationModule_InitLibrary();
     initHomebrew();
+    initUpdate(PLUGIN_VERSION);
     curlIsReady = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
 
     WUPSConfigAPIOptionsV1 configOptions = {.name = "ProtaRPC"};
@@ -670,6 +740,9 @@ INITIALIZE_PLUGIN() {
         DEBUG_FUNCTION_LINE_ERR("GetOrStoreDefault failed: %s (%d)", WUPSStorageAPI_GetStatusStr(storageRes), storageRes);
     }
     if ((storageRes = WUPSStorageAPI::GetOrStoreDefault(WII_MODE_STORAGE_KEY, sWiiModeAlive, true)) != WUPS_STORAGE_ERROR_SUCCESS) {
+        DEBUG_FUNCTION_LINE_ERR("GetOrStoreDefault failed: %s (%d)", WUPSStorageAPI_GetStatusStr(storageRes), storageRes);
+    }
+    if ((storageRes = WUPSStorageAPI::GetOrStoreDefault(AUTO_UPDATE_STORAGE_KEY, sAutoUpdate, true)) != WUPS_STORAGE_ERROR_SUCCESS) {
         DEBUG_FUNCTION_LINE_ERR("GetOrStoreDefault failed: %s (%d)", WUPSStorageAPI_GetStatusStr(storageRes), storageRes);
     }
     if ((storageRes = WUPSStorageAPI::SaveStorage()) != WUPS_STORAGE_ERROR_SUCCESS) {
@@ -706,6 +779,8 @@ ON_APPLICATION_START() {
     sFrontProcess   = 0;
     sInBackground   = false;
     requestInFlight = false;
+    resetUpdate();
+    sMenuOpen = false;
 
     if ((sWiiAlive || sWiiModeAlive) && !getDeviceToken().empty()) {
         prepareWiiAlive(getDeviceToken(), sWiiAlive, sWiiModeAlive);
@@ -722,6 +797,7 @@ ON_APPLICATION_START() {
  */
 ON_APPLICATION_ENDS() {
     endPresence(getDeviceToken());
+    waitForUpdateSwap();
 
     deinitLogging();
 }

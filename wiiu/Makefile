@@ -15,6 +15,11 @@ endif
 # The Protag server that passes on signs of life from Wii games. It has to take plain http.
 PROTAG_HOST ?= tag.protarium.online
 
+# Where new versions come from. A plugin for another server does not update itself: the official one would replace it.
+ifeq ($(patsubst %/,%,$(strip $(SERVER_URL))),https://rpc.protarium.online)
+UPDATE_REPO ?= Protarium-Network/ProtaRPC
+endif
+
 TOPDIR ?= $(CURDIR)
 
 include $(DEVKITPRO)/wups/share/wups_rules
@@ -42,7 +47,8 @@ CFLAGS	:=	-g -Wall -O2 -ffunction-sections \
 
 CFLAGS	+=	$(INCLUDE) -D__WIIU__ -D__WUT__ -D__WUPS__ \
 			-DPROTARPC_SERVER_URL='"$(patsubst %/,%,$(strip $(SERVER_URL)))"' \
-			-DPROTAG_HOST='"$(strip $(PROTAG_HOST))"'
+			-DPROTAG_HOST='"$(strip $(PROTAG_HOST))"' \
+			-DPROTARPC_UPDATE_REPO='"$(strip $(UPDATE_REPO))"'
 
 CXXFLAGS	:= $(CFLAGS) -std=c++20
 
