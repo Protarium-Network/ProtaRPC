@@ -64,6 +64,8 @@ bool sWiiModeAlive = true;
 
 bool sAutoUpdate = true;
 
+std::atomic<bool> sMenuOpen{false};
+
 enum class LinkState : uint32_t {
     Unlinked = 0,
     Linking,
@@ -411,6 +413,10 @@ void presenceLoop(uint32_t generation) {
             startUpdate(false);
         }
 
+        if (!sInBackground && !sMenuOpen) {
+            showUpdateNotice();
+        }
+
         // From the HOME Menu another app can open while this one stays in the background.
         if (const uint64_t now = frontTitle(); now != front) {
             front   = now;
@@ -661,6 +667,8 @@ void wiiModeAliveChanged(ConfigItemBoolean *, bool enabled) {
 }
 
 WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle rootHandle) {
+    sMenuOpen = true;
+
     // To use the C++ API, we create new WUPSConfigCategory from the root handle!
     WUPSConfigCategory root = WUPSConfigCategory(rootHandle);
 
@@ -702,6 +710,7 @@ WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle ro
 }
 
 void ConfigMenuClosedCallback() {
+    sMenuOpen = false;
     WUPSStorageAPI::SaveStorage();
 }
 
@@ -771,6 +780,7 @@ ON_APPLICATION_START() {
     sInBackground   = false;
     requestInFlight = false;
     resetUpdate();
+    sMenuOpen = false;
 
     if ((sWiiAlive || sWiiModeAlive) && !getDeviceToken().empty()) {
         prepareWiiAlive(getDeviceToken(), sWiiAlive, sWiiModeAlive);

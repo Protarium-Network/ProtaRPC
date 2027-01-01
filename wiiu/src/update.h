@@ -20,5 +20,8 @@ bool needsUpdateCheck();
 /** Before an app ends: the plugin may be between its old and its new file. **/
 void waitForUpdateSwap();
 
+/** Shows how it ended. Call it when nothing covers the notifications, such as the plugin menu. **/
+void showUpdateNotice();
+
 /** For in the menu of the plugin. **/
 std::string updateStatus();

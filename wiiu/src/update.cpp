@@ -26,6 +26,16 @@ namespace {
     std::mutex sStatusMutex;
     std::string sStatus = "Not checked yet";
 
+    // What still has to be shown.
+    std::string sNotice;
+    bool sNoticeIsError = false;
+
+    void setNotice(const std::string &text, bool isError) {
+        std::lock_guard<std::mutex> lock(sStatusMutex);
+        sNotice        = text;
+        sNoticeIsError = isError;
+    }
+
     void setStatus(const std::string &status) {
         std::lock_guard<std::mutex> lock(sStatusMutex);
         sStatus = status;
@@ -164,11 +174,11 @@ void runUpdate(bool askedByUser) {
     sBusy = false;
 
     if (sInstalled) {
-        NotificationModule_AddInfoNotification(("ProtaRPC " + result).c_str());
+        setNotice("ProtaRPC " + result, false);
     } else if (askedByUser && failed) {
-        NotificationModule_AddErrorNotification(("ProtaRPC: " + result).c_str());
+        setNotice("ProtaRPC: " + result, true);
     } else if (askedByUser) {
-        NotificationModule_AddInfoNotification("ProtaRPC is up to date");
+        setNotice("ProtaRPC is up to date", false);
     }
 }
 
@@ -179,6 +189,29 @@ bool needsUpdateCheck() {
 void waitForUpdateSwap() {
     for (int i = 0; i < 150 && sSwapping; i++) {
         OSSleepTicks(OSMillisecondsToTicks(20));
+    }
+}
+
+void showUpdateNotice() {
+    // Not longer locked than needed: an app can end at any moment, and its threads with it.
+    std::string text;
+    bool isError;
+    {
+        std::lock_guard<std::mutex> lock(sStatusMutex);
+        text    = sNotice;
+        isError = sNoticeIsError;
+    }
+    if (text.empty()) {
+        return;
+    }
+    // The standard 2 seconds are too short for something that nobody waits for.
+    constexpr float SECONDS = 12.0f;
+    constexpr NMColor WHITE = {255, 255, 255, 255}, GREY = {100, 100, 100, 255}, RED = {237, 28, 36, 255};
+
+    const auto result = isError ? NotificationModule_AddErrorNotificationEx(text.c_str(), SECONDS, 0.5f, WHITE, RED, nullptr, nullptr, true)
+                                       : NotificationModule_AddInfoNotificationEx(text.c_str(), SECONDS, WHITE, GREY, nullptr, nullptr, true);
+    if (result == NOTIFICATION_MODULE_RESULT_SUCCESS) {
+        setNotice("", false);
     }
 }
 
