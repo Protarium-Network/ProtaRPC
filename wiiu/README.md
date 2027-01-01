@@ -39,6 +39,17 @@ game, and no plugin code can send from there. The app below them sends the title
   package that the HOME Menu loads for it.
 - In the background only core 2 goes on, so the thread that sends is created on that core.
 
+## Updates
+
+15 seconds after the Wii U Menu opens, once per start of the console, the plugin asks GitHub for the latest release. A newer one is
+downloaded, and is used from the next start of the console.
+
+- It is a release with a tag such as `v1.8.0`, equal to `PLUGIN_VERSION`, and a file with the name `ProtaRPC.wps`. A pre-release is not installed.
+- The size and the SHA-256 that GitHub gives have to match. The plugin is only replaced once the new file is complete on the SD card.
+- Only the plugin of the environment that is running is replaced. Without exactly one `ProtaRPC*.wps` in its folder nothing happens.
+- A plugin for another server does not update itself, unless you build it with `make UPDATE_REPO=owner/name`.
+- It can be turned off in the plugin's menu, which can also check at once.
+
 ## Signs of life from Wii games
 
 `alive/alive.c` runs inside the Wii system software while a Wii game from the Wii U Menu is played, and tells the server every 30 seconds
