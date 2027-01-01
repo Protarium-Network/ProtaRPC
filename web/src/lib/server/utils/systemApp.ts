@@ -31,10 +31,40 @@ const APPS: Record<string, SystemApp> = {
 		doing: 'Managing downloads',
 		icon: '/downloads.png'
 	},
+	'0005001010047*00': {
+		name: 'System Settings',
+		doing: 'Changing system settings',
+		icon: '/settings.png'
+	},
+	'0005001010048*00': {
+		name: 'Parental Controls',
+		doing: 'Managing parental controls',
+		icon: '/parental-controls.png'
+	},
+	'000500101004A*00': {
+		name: 'Mii Maker',
+		doing: 'Creating a Mii',
+		icon: '/mii-maker.png'
+	},
+	'000500101004C*00': {
+		name: 'Daily Log',
+		doing: 'Checking play time',
+		icon: '/daily-log.png'
+	},
 	'000500101004D*00': {
 		name: 'Notifications',
 		doing: 'Checking notifications',
 		icon: '/notifications.png'
+	},
+	'000500101004E*00': {
+		name: 'Health and Safety Information',
+		doing: 'Reading safety information',
+		icon: '/health-safety.png'
+	},
+	'000500101005A*00': {
+		name: 'Wii U Chat',
+		doing: 'Video chatting with friends',
+		icon: '/chat.png'
 	}
 };
 
